@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import {
   ChartContainer,
@@ -10,6 +10,8 @@ import {
 } from "@/components/ui/chart";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Table,
   TableBody,
@@ -166,19 +168,154 @@ type Column = {
   fractional?: boolean;
 };
 
-/**
- * A day-by-day chart with a Values twin.
- *
- * `series` and `columns` default to the workspace dashboard's messages series,
- * so that call site reads the same as before generalising this for the admin
- * cost chart.
- *
- * Bars, not an area. Every series plotted here is a discrete per-day total —
- * the messages sent that day, the money spent that day — and there is nothing
- * between two days for a line to interpolate across. The area treatment stays
- * on Sparkline above, where the shape is the whole point and nobody reads a
- * value off it.
- */
+type ActivityDay = Record<string, unknown> & { date: string };
+
+const activityColumns: Column[] = [
+  { key: "messages", label: "Messages" },
+  { key: "conversations", label: "Conversations" },
+];
+
+function activityValue(row: ActivityDay, key: string) {
+  const value = row[key];
+  return typeof value === "number" ? value : 0;
+}
+
+function ActivityValues({
+  data,
+  columns = activityColumns,
+  className,
+}: {
+  data: ActivityDay[];
+  columns?: Column[];
+  className: string;
+}) {
+  return (
+    <div className={cn("overflow-y-auto rounded-md border border-border", className)}>
+      <Table>
+        <TableHeader>
+          <TableRow>
+            <TableHead scope="col">Day</TableHead>
+            {columns.map((column) => (
+              <TableHead key={column.key} scope="col" className="text-right">
+                {column.label}
+              </TableHead>
+            ))}
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {[...data].reverse().map((row) => (
+            <TableRow key={row.date}>
+              <TableCell>{formatDay(row.date)}</TableCell>
+              {columns.map((column) => {
+                const value = activityValue(row, column.key);
+                return (
+                  <TableCell key={column.key} className="text-right tabular-nums">
+                    {column.format ? column.format(value) : value.toLocaleString()}
+                  </TableCell>
+                );
+              })}
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </div>
+  );
+}
+
+const messagesConfig = {
+  messages: { label: "Messages", color: "var(--primary)" },
+} satisfies ChartConfig;
+
+export function DashboardMessagesChart({
+  data,
+  windowDays,
+}: {
+  data: (ActivityDay & { messages: number; conversations: number })[];
+  windowDays: number;
+}) {
+  const gradientId = useId();
+  const total = data.reduce((sum, day) => sum + day.messages, 0);
+
+  return (
+    <Tabs defaultValue="chart" className="min-w-0 lg:col-span-2">
+      <Card className="h-full">
+        <CardHeader className="flex flex-wrap items-center justify-between gap-3 border-b">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+              <HugeiconsIcon icon={ChartLineData01Icon} aria-hidden="true" className="size-4" strokeWidth={2} />
+            </span>
+            <div>
+              <CardTitle>Messages per day</CardTitle>
+              <CardDescription>{total.toLocaleString()} messages over {windowDays} days</CardDescription>
+            </div>
+          </div>
+          <TabsList aria-label="Messages per day view">
+            <TabsTrigger value="chart" className="px-2.5 text-xs transition-none">Chart</TabsTrigger>
+            <TabsTrigger value="values" className="px-2.5 text-xs transition-none">Values</TabsTrigger>
+          </TabsList>
+        </CardHeader>
+        <CardContent className="flex flex-1 items-center">
+          <TabsContent value="chart" className="min-w-0 outline-offset-4 focus-visible:outline-2 focus-visible:outline-ring">
+            {total > 0 ? (
+              <ChartContainer config={messagesConfig} className="h-64 w-full">
+                <AreaChart
+                  accessibilityLayer
+                  data={data}
+                  title="Messages per day"
+                  margin={{ top: 8, right: 12, bottom: 0, left: 0 }}
+                >
+                  <defs>
+                    <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="var(--color-messages)" stopOpacity={0.24} />
+                      <stop offset="100%" stopColor="var(--color-messages)" stopOpacity={0.03} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid vertical={false} stroke="var(--border)" strokeDasharray="3 4" />
+                  <XAxis
+                    dataKey="date"
+                    tickFormatter={formatDay}
+                    tickLine={false}
+                    axisLine={false}
+                    tickMargin={8}
+                    minTickGap={24}
+                  />
+                  <YAxis allowDecimals={false} width="auto" tickLine={false} axisLine={false} tickMargin={8} />
+                  <ChartTooltip
+                    isAnimationActive={false}
+                    content={
+                      <ChartTooltipContent
+                        labelFormatter={(label) => typeof label === "string" ? formatDay(label) : label}
+                      />
+                    }
+                  />
+                  <Area
+                    type="step"
+                    dataKey="messages"
+                    stroke="var(--color-messages)"
+                    strokeWidth={2}
+                    fill={`url(#${gradientId})`}
+                    fillOpacity={1}
+                    dot={data.length === 1}
+                    activeDot={{ r: 4, stroke: "var(--card)", strokeWidth: 2 }}
+                    isAnimationActive={false}
+                  />
+                </AreaChart>
+              </ChartContainer>
+            ) : (
+              <div className="flex h-64 items-center justify-center">
+                <NoData label="There were no messages in the selected period." />
+              </div>
+            )}
+          </TabsContent>
+          <TabsContent value="values" className="min-w-0 outline-offset-4 focus-visible:outline-2 focus-visible:outline-ring">
+            <ActivityValues data={data} className="h-64" />
+          </TabsContent>
+        </CardContent>
+      </Card>
+    </Tabs>
+  );
+}
+
 export function ActivityChart({
   data,
   windowDays,
@@ -188,7 +325,7 @@ export function ActivityChart({
   noun = "messages",
   emptyLabel = "Messages appear here once an agent starts replying.",
 }: {
-  data: Array<Record<string, unknown> & { date: string }>;
+  data: ActivityDay[];
   windowDays: number;
   truncated?: boolean;
   series?: Column;
@@ -202,21 +339,7 @@ export function ActivityChart({
     [series.key]: { label: series.label, color: SERIES },
   } satisfies ChartConfig;
 
-  const tableColumns: Column[] =
-    columns ??
-    [
-      { key: "messages", label: "Messages" },
-      { key: "conversations", label: "Conversations" },
-    ];
-
-  const value = (row: Record<string, unknown>, key: string) =>
-    typeof row[key] === "number" ? (row[key] as number) : 0;
-  const show = (column: Column, row: Record<string, unknown>) =>
-    column.format
-      ? column.format(value(row, column.key))
-      : value(row, column.key).toLocaleString();
-
-  const total = data.reduce((sum, row) => sum + value(row, series.key), 0);
+  const total = data.reduce((sum, row) => sum + activityValue(row, series.key), 0);
   if (total === 0) {
     return <NoData label={emptyLabel} />;
   }
@@ -341,35 +464,7 @@ export function ActivityChart({
           </BarChart>
         </ChartContainer>
       ) : (
-        <div className="max-h-56 overflow-y-auto rounded-md border border-border">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Day</TableHead>
-                {tableColumns.map((column) => (
-                  <TableHead key={column.key} className="text-right">
-                    {column.label}
-                  </TableHead>
-                ))}
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {[...data].reverse().map((row) => (
-                <TableRow key={row.date}>
-                  <TableCell>{formatDay(row.date)}</TableCell>
-                  {tableColumns.map((column) => (
-                    <TableCell
-                      key={column.key}
-                      className="text-right tabular-nums"
-                    >
-                      {show(column, row)}
-                    </TableCell>
-                  ))}
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
+        <ActivityValues data={data} columns={columns} className="max-h-56" />
       )}
     </div>
   );

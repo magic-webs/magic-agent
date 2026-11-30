@@ -12,8 +12,8 @@ import { SelectField } from "@/components/select-field";
 import { useHourBucket } from "@/components/use-now";
 import { DashboardActivityTotals } from "@/components/dashboard-activity-totals";
 import {
-  ActivityChart,
   ChannelSplit,
+  DashboardMessagesChart,
 } from "@/components/dashboard-charts";
 import {
   Card,
@@ -170,17 +170,7 @@ export default function WorkspaceOverviewPage() {
 
           {/* ------------------------------------------------------- charts */}
           <section className="grid gap-4 lg:grid-cols-3">
-            <Card className="lg:col-span-2">
-              <CardHeader>
-                <CardTitle>Messages per day</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <ActivityChart
-                  data={stats.daily}
-                  windowDays={stats.windowDays}
-                />
-              </CardContent>
-            </Card>
+            <DashboardMessagesChart data={stats.daily} windowDays={stats.windowDays} />
 
             {channelBars(stats.daily) ? (
               <StackedBars

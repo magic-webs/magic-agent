@@ -1,5 +1,5 @@
 import type { WithoutSystemFields } from "convex/server";
-import type { MutationCtx } from "../_generated/server";
+import type { MutationCtx, QueryCtx } from "../_generated/server";
 import type { Doc, Id } from "../_generated/dataModel";
 import { countMessage } from "./dailyStats";
 
@@ -7,7 +7,12 @@ type Conversation = Doc<"conversations">;
 type ConversationFields = WithoutSystemFields<Conversation>;
 type Counted = Pick<
   Conversation,
-  "status" | "lastMessageRole" | "humanHandling" | "markedBot" | "marketingOnly"
+  | "status"
+  | "lastMessageRole"
+  | "humanHandling"
+  | "markedBot"
+  | "marketingOnly"
+  | "assignedMemberId"
 >;
 
 export const INBOX_COUNT_KEYS = [
@@ -66,6 +71,14 @@ async function shiftCounts(
 ) {
   const from = before ? countsOf(before) : EMPTY_INBOX_COUNTS;
   const to = after ? countsOf(after) : EMPTY_INBOX_COUNTS;
+  const beforeMember = before?.assignedMemberId;
+  const afterMember = after?.assignedMemberId;
+  if (before && after && beforeMember === afterMember) {
+    await shiftAssigneeCounts(ctx, workspaceId, afterMember, from, to);
+  } else {
+    if (before) await shiftAssigneeCounts(ctx, workspaceId, beforeMember, from, EMPTY_INBOX_COUNTS);
+    if (after) await shiftAssigneeCounts(ctx, workspaceId, afterMember, EMPTY_INBOX_COUNTS, to);
+  }
   if (INBOX_COUNT_KEYS.every((key) => from[key] === to[key])) return;
 
   const row = await ctx.db
@@ -81,6 +94,45 @@ async function shiftCounts(
   } else {
     await ctx.db.insert("inboxCounts", { workspaceId, ...pickCounts(next) });
   }
+}
+
+async function shiftAssigneeCounts(
+  ctx: MutationCtx,
+  workspaceId: Id<"workspaces">,
+  memberId: Id<"teamMembers"> | undefined,
+  from: InboxCounts,
+  to: InboxCounts
+) {
+  if (INBOX_COUNT_KEYS.every((key) => from[key] === to[key])) return;
+  const row = await ctx.db
+    .query("inboxAssigneeCounts")
+    .withIndex("by_workspace_member", (q) =>
+      q.eq("workspaceId", workspaceId).eq("memberId", memberId)
+    )
+    .unique();
+  const next = { ...(row ?? EMPTY_INBOX_COUNTS) } as InboxCounts;
+  for (const key of INBOX_COUNT_KEYS) {
+    next[key] = Math.max(0, next[key] + to[key] - from[key]);
+  }
+  if (row) {
+    await ctx.db.patch(row._id, pickCounts(next));
+  } else {
+    await ctx.db.insert("inboxAssigneeCounts", { workspaceId, memberId, ...pickCounts(next) });
+  }
+}
+
+export async function assigneeCounts(
+  ctx: QueryCtx,
+  workspaceId: Id<"workspaces">,
+  memberId: Id<"teamMembers"> | undefined
+): Promise<InboxCounts> {
+  const row = await ctx.db
+    .query("inboxAssigneeCounts")
+    .withIndex("by_workspace_member", (q) =>
+      q.eq("workspaceId", workspaceId).eq("memberId", memberId)
+    )
+    .unique();
+  return row ? pickCounts(row) : EMPTY_INBOX_COUNTS;
 }
 
 export function pickCounts(source: InboxCounts): InboxCounts {

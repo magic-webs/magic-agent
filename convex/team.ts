@@ -22,6 +22,7 @@ import { mutation, internalMutation } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
 import { requireArea, requireOwner, requireWorkspace } from "./lib/auth";
 import { assertSeat } from "./lib/account";
+import { patchConversation } from "./lib/inbox";
 import { deleteFile, requireOwnKey, uploadUrlFor, urlFor } from "./lib/files";
 import {
   LOGIN_EMAIL_TAKEN,
@@ -283,7 +284,7 @@ export const remove = mutation({
       )
       .take(500);
     for (const conversation of assigned) {
-      await ctx.db.patch(conversation._id, {
+      await patchConversation(ctx, conversation, {
         assignedMemberId: undefined,
         assignedAt: undefined,
         assignedByMemberId: undefined,

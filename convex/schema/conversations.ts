@@ -277,6 +277,19 @@ export const conversationsTables = {
     bots: v.number(),
   }).index("by_workspace", ["workspaceId"]),
 
+  inboxAssigneeCounts: defineTable({
+    workspaceId: v.id("workspaces"),
+    memberId: v.optional(v.id("teamMembers")),
+    total: v.number(),
+    open: v.number(),
+    escalated: v.number(),
+    closed: v.number(),
+    unread: v.number(),
+    escalatedUnread: v.number(),
+    team: v.number(),
+    bots: v.number(),
+  }).index("by_workspace_member", ["workspaceId", "memberId"]),
+
   dailyStats: defineTable({
     workspaceId: v.id("workspaces"),
     day: v.string(),

@@ -24,6 +24,7 @@ import { chargeAiReply } from "./lib/charge";
 import {
   EMPTY_INBOX_COUNTS,
   INBOX_COUNT_KEYS,
+  assigneeCounts,
   countsOf,
   deleteConversation,
   insertConversation,
@@ -167,17 +168,16 @@ export const listInbox = query({
 });
 
 /** The conversations a limited role sees, for counting. Bounded: these are one person's. */
-async function limitedRows(ctx: QueryCtx, workspaceId: Id<"workspaces">, limit: NonNullable<ChatLimit>) {
-  const byAssignee = (assignee: Id<"teamMembers"> | undefined) =>
-    ctx.db
-      .query("conversations")
-      .withIndex("by_workspace_assignedMemberId_lastMessageAt", (q) =>
-        q.eq("workspaceId", workspaceId).eq("assignedMemberId", assignee)
-      )
-      .order("desc")
-      .take(2000);
-  const own = await byAssignee(limit.memberId);
-  return limit.withUnassigned ? [...own, ...(await byAssignee(undefined))] : own;
+async function limitedCounts(
+  ctx: QueryCtx,
+  workspaceId: Id<"workspaces">,
+  limit: NonNullable<ChatLimit>
+) {
+  const totals = await assigneeCounts(ctx, workspaceId, limit.memberId);
+  if (!limit.withUnassigned) return totals;
+  const unassigned = await assigneeCounts(ctx, workspaceId, undefined);
+  for (const key of INBOX_COUNT_KEYS) totals[key] += unassigned[key];
+  return totals;
 }
 
 export async function inboxPage(
@@ -292,14 +292,7 @@ export const inboxCounts = query({
   handler: async (ctx, args) => {
     const principal = await requireArea(ctx, args.workspaceId, "inbox");
     const limit = chatLimit(principal);
-    if (limit) {
-      const totals = { ...EMPTY_INBOX_COUNTS };
-      for (const row of await limitedRows(ctx, args.workspaceId, limit)) {
-        const counts = countsOf(row);
-        for (const key of INBOX_COUNT_KEYS) totals[key] += counts[key];
-      }
-      return totals;
-    }
+    if (limit) return await limitedCounts(ctx, args.workspaceId, limit);
     const row = await ctx.db
       .query("inboxCounts")
       .withIndex("by_workspace", (q) => q.eq("workspaceId", args.workspaceId))
@@ -320,11 +313,7 @@ export const escalatedCount = query({
     // The sidebar asks on every page, so a hidden inbox counts nothing rather than throwing.
     if (!allows(accessOf(principal), "inbox", "view")) return 0;
     const limit = chatLimit(principal);
-    if (limit) {
-      return (await limitedRows(ctx, args.workspaceId, limit)).filter(
-        (row) => row.status === "escalated" && !row.marketingOnly
-      ).length;
-    }
+    if (limit) return (await limitedCounts(ctx, args.workspaceId, limit)).escalated;
     const row = await ctx.db
       .query("inboxCounts")
       .withIndex("by_workspace", (q) => q.eq("workspaceId", args.workspaceId))
@@ -2240,6 +2229,7 @@ export const recountInbox = internalMutation({
         fields: args.fields ?? false,
         cursor: null,
         totals: EMPTY_INBOX_COUNTS,
+        byMember: [],
       });
     }
     if (!page.isDone) {
@@ -2269,6 +2259,11 @@ export const recountInboxForWorkspace = internalMutation({
     fields: v.boolean(),
     cursor: v.union(v.string(), v.null()),
     totals: countsValidator,
+    byMember: v.optional(
+      v.array(
+        v.object({ memberId: v.optional(v.id("teamMembers")), counts: countsValidator })
+      )
+    ),
   },
   handler: async (ctx, args) => {
     const page = await ctx.db
@@ -2277,12 +2272,24 @@ export const recountInboxForWorkspace = internalMutation({
       .paginate({ numItems: RECOUNT_BATCH, cursor: args.cursor });
 
     const totals = { ...args.totals };
+    const byMember = (args.byMember ?? []).map((entry) => ({
+      memberId: entry.memberId,
+      counts: { ...entry.counts },
+    }));
     for (const conversation of page.page) {
       const current = args.fields
         ? await fillInboxFields(ctx, conversation)
         : conversation;
       const counts = countsOf(current);
-      for (const key of INBOX_COUNT_KEYS) totals[key] += counts[key];
+      let entry = byMember.find((e) => e.memberId === current.assignedMemberId);
+      if (!entry) {
+        entry = { memberId: current.assignedMemberId, counts: { ...EMPTY_INBOX_COUNTS } };
+        byMember.push(entry);
+      }
+      for (const key of INBOX_COUNT_KEYS) {
+        totals[key] += counts[key];
+        entry.counts[key] += counts[key];
+      }
     }
 
     if (!page.isDone) {
@@ -2290,6 +2297,7 @@ export const recountInboxForWorkspace = internalMutation({
         ...args,
         cursor: page.continueCursor,
         totals,
+        byMember,
       });
       return;
     }
@@ -2300,6 +2308,25 @@ export const recountInboxForWorkspace = internalMutation({
       .unique();
     if (row) await ctx.db.patch(row._id, totals);
     else await ctx.db.insert("inboxCounts", { workspaceId: args.workspaceId, ...totals });
+
+    const existing = await ctx.db
+      .query("inboxAssigneeCounts")
+      .withIndex("by_workspace_member", (q) => q.eq("workspaceId", args.workspaceId))
+      .take(1000);
+    for (const old of existing) {
+      if (!byMember.some((e) => e.memberId === old.memberId)) await ctx.db.delete(old._id);
+    }
+    for (const entry of byMember) {
+      const old = existing.find((e) => e.memberId === entry.memberId);
+      if (old) await ctx.db.patch(old._id, entry.counts);
+      else {
+        await ctx.db.insert("inboxAssigneeCounts", {
+          workspaceId: args.workspaceId,
+          memberId: entry.memberId,
+          ...entry.counts,
+        });
+      }
+    }
   },
 });
 

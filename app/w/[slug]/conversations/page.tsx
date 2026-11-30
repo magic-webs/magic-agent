@@ -206,7 +206,12 @@ export default function ConversationsPage() {
     },
     { initialNumItems: PAGE_SIZE }
   );
-  const loading = status === "LoadingFirstPage";
+  const loading =
+    status === "LoadingFirstPage" || (results.length === 0 && status !== "Exhausted");
+
+  useEffect(() => {
+    if (status === "CanLoadMore" && results.length < PAGE_SIZE) loadMore(PAGE_SIZE);
+  }, [status, results.length, loadMore]);
 
   const narrowed =
     agentFilter !== "all" ||

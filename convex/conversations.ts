@@ -276,9 +276,12 @@ export async function inboxPage(
           (row) =>
             (!tagId || (row.leadTagIds?.includes(tagId) ?? false)) &&
             (!answeredBy || (row.repliedMemberIds?.includes(answeredBy) ?? false))
-        )
-      : filtered
-  ).paginate(args.paginationOpts);
+        ).paginate({
+          ...args.paginationOpts,
+          numItems: Math.max(args.paginationOpts.numItems, 300),
+        })
+      : filtered.paginate(args.paginationOpts)
+  );
 
   return { ...result, page: await inboxRows(ctx, workspaceId, result.page) };
 }

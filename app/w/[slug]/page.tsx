@@ -10,10 +10,10 @@ import { useProgress } from "@/components/onboarding/use-progress";
 import { ProgressBar } from "@/components/onboarding/shell";
 import { SelectField } from "@/components/select-field";
 import { useHourBucket } from "@/components/use-now";
+import { DashboardActivityTotals } from "@/components/dashboard-activity-totals";
 import {
   ActivityChart,
   ChannelSplit,
-  StatTile,
 } from "@/components/dashboard-charts";
 import {
   Card,
@@ -166,23 +166,7 @@ export default function WorkspaceOverviewPage() {
         <DashboardSkeleton tiles={2} />
       ) : (
         <>
-          {/* ------------------------------------------------------ KPI row */}
-          <section className="grid gap-3 sm:grid-cols-2">
-            <StatTile
-              label="Messages"
-              value={stats.totals.messages}
-              previous={stats.previous.messages}
-              data={stats.daily}
-              dataKey="messages"
-            />
-            <StatTile
-              label="Conversations"
-              value={stats.totals.conversations}
-              previous={stats.previous.conversations}
-              data={stats.daily}
-              dataKey="conversations"
-            />
-          </section>
+          <DashboardActivityTotals daily={stats.daily} totals={stats.totals} previous={stats.previous} />
 
           {/* ------------------------------------------------------- charts */}
           <section className="grid gap-4 lg:grid-cols-3">

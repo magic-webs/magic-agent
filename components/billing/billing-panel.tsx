@@ -312,7 +312,11 @@ export function BillingPanel({ days }: { days: number }) {
         </CardContent>
       </Card>
 
-      {isAdmin ? <Ledger currency={data.currency} locale={data.locale} /> : null}
+      <Ledger
+        currency={data.currency}
+        locale={data.locale}
+        showsMessage={isAdmin}
+      />
     </div>
   );
 }
@@ -321,7 +325,15 @@ export function BillingPanel({ days }: { days: number }) {
 // The per-message ledger
 // ---------------------------------------------------------------------------
 
-function Ledger({ currency, locale }: { currency: string; locale: string }) {
+function Ledger({
+  currency,
+  locale,
+  showsMessage,
+}: {
+  currency: string;
+  locale: string;
+  showsMessage: boolean;
+}) {
   const workspace = useWorkspace();
   const stamp = useStamp();
   const [filter, setFilter] = useState<Filter>("all");
@@ -387,9 +399,11 @@ function Ledger({ currency, locale }: { currency: string; locale: string }) {
                     <TableHead className="min-w-36">To</TableHead>
                     <TableHead>Type</TableHead>
                     <TableHead className="hidden md:table-cell">By</TableHead>
-                    <TableHead className="hidden lg:table-cell">
-                      Message
-                    </TableHead>
+                    {showsMessage ? (
+                      <TableHead className="hidden lg:table-cell">
+                        Message
+                      </TableHead>
+                    ) : null}
                     <TableHead className="text-right">Charge</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -421,19 +435,21 @@ function Ledger({ currency, locale }: { currency: string; locale: string }) {
                       <TableCell className="hidden text-xs whitespace-nowrap text-muted-foreground md:table-cell">
                         {SOURCE_LABELS[row.source]}
                       </TableCell>
-                      <TableCell className="hidden max-w-80 lg:table-cell">
-                        <span
-                          className="line-clamp-1 text-sm text-muted-foreground"
-                          title={row.preview}
-                        >
-                          {row.templateName ? (
-                            <span className="mr-1 font-mono text-xs">
-                              {row.templateName} ·
-                            </span>
-                          ) : null}
-                          {row.preview ?? "—"}
-                        </span>
-                      </TableCell>
+                      {showsMessage ? (
+                        <TableCell className="hidden max-w-80 lg:table-cell">
+                          <span
+                            className="line-clamp-1 text-sm text-muted-foreground"
+                            title={row.preview}
+                          >
+                            {row.templateName ? (
+                              <span className="mr-1 font-mono text-xs">
+                                {row.templateName} ·
+                              </span>
+                            ) : null}
+                            {row.preview ?? "—"}
+                          </span>
+                        </TableCell>
+                      ) : null}
                       <TableCell className="text-right font-medium whitespace-nowrap tabular-nums">
                         {row.rated ? (
                           formatMoney(row.amountMicros, row.currency, locale)

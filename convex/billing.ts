@@ -11,7 +11,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { messageCategory } from "./schema";
 import {
   covers,
-  requireAdmin,
+  isFullAdmin,
   requireModify,
   requireScope,
   requireScopedWorkspace,
@@ -468,7 +468,9 @@ export const ledger = query({
     paginationOpts: paginationOptsValidator,
   },
   handler: async (ctx, args) => {
-    await requireAdmin(ctx);
+    const showsMessage = isFullAdmin(
+      await requireWorkspace(ctx, args.workspaceId)
+    );
     const category = args.category;
 
     // An AI charge shown inside the WhatsApp message that carried it is not
@@ -526,6 +528,8 @@ export const ledger = query({
         replyNumber: undefined,
         aiEventId: undefined,
         mergedInto: undefined,
+        preview: showsMessage ? row.preview : undefined,
+        templateName: showsMessage ? row.templateName : undefined,
         category: row.category === "ai" ? "service" : row.category,
         amountMicros:
           row.amountMicros + (ai && ai.currency === row.currency ? ai.amountMicros : 0),

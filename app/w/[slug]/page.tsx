@@ -10,6 +10,8 @@ import { useProgress } from "@/components/onboarding/use-progress";
 import { ProgressBar } from "@/components/onboarding/shell";
 import { SelectField } from "@/components/select-field";
 import { useHourBucket } from "@/components/use-now";
+import { useAccess } from "@/components/use-access";
+import { moneyIn } from "@/components/billing/plan-bits";
 import { DashboardActivityTotals } from "@/components/dashboard-activity-totals";
 import {
   ChannelSplit,
@@ -43,6 +45,7 @@ import {
   CheckmarkCircle02Icon,
   CircleIcon,
   RoboticIcon,
+  Wallet01Icon,
   Wrench01Icon,
 } from "@hugeicons/core-free-icons";
 
@@ -109,6 +112,11 @@ export default function WorkspaceOverviewPage() {
   const agents = useCachedQuery(api.agents.listByWorkspace, {
     workspaceId: workspace._id,
   });
+  const { canView } = useAccess();
+  const wallet = useCachedQuery(
+    api.wallet.summary,
+    canView("billing_wallet") ? { workspaceId: workspace._id, now } : "skip"
+  );
 
   /* The setup card below reads the same six steps the /onboarding flow does,
      rather than the four booleans this page used to keep for itself. One
@@ -139,13 +147,29 @@ export default function WorkspaceOverviewPage() {
 
         {/* The label was the word "Period" next to a control that already
             reads "Last 14 days". Kept for screen readers only. */}
-        <SelectField
+        <div className="flex items-center gap-2">
+          {wallet ? (
+            <Button
+              variant="outline"
+              nativeButton={false}
+              render={<Link href={`${base}/billing?tab=wallet`} />}
+              aria-label="Wallet balance"
+              className={cn(wallet.lowBalance && "text-destructive")}
+            >
+              <HugeiconsIcon icon={Wallet01Icon} strokeWidth={2} />
+              <span className="tabular-nums">
+                {moneyIn(wallet.currency)(wallet.balanceMicros)}
+              </span>
+            </Button>
+          ) : null}
+          <SelectField
           id="range"
           aria-label="Period"
           value={range}
           onValueChange={setRange}
           options={RANGES}
-        />
+          />
+        </div>
       </header>
 
       {/* Was a three-line alert at the top of every visit. The same fact

@@ -223,12 +223,9 @@ export function BillingPanel({ days }: { days: number }) {
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
           <div>
             <CardTitle>By conversation type</CardTitle>
-            {data.prices ? (
+            {data.prices && data.pending > 0 ? (
               <p className="mt-1 text-xs text-muted-foreground">
-                Per message to {data.prices.marketLabel}.
-                {data.pending > 0
-                  ? ` ${data.pending.toLocaleString()} recent ${data.pending === 1 ? "message is" : "messages are"} at an estimate until Meta confirms ${data.pending === 1 ? "it" : "them"}.`
-                  : ""}
+                {`${data.pending.toLocaleString()} recent ${data.pending === 1 ? "message is" : "messages are"} at an estimate until Meta confirms ${data.pending === 1 ? "it" : "them"}.`}
               </p>
             ) : null}
           </div>

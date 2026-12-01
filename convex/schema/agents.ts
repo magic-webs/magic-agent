@@ -58,6 +58,8 @@ export const agentsTables = {
     latencyCount: v.number(),
     lastReplyText: v.optional(v.string()),
     lastReplyAt: v.optional(v.number()),
+    conversations: v.optional(v.number()),
+    resolved: v.optional(v.number()),
   })
     .index("by_workspace", ["workspaceId"])
     .index("by_agent", ["agentId"]),

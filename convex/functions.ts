@@ -16,6 +16,7 @@ import { bumpAudienceCounts, tally } from "./lib/audienceCounts";
 import { bumpLeadCount } from "./lib/leadStageCounts";
 import { contactChanged, isMirrored, newSyncState, SYNC_BATCH, type SyncState } from "./lib/marketingSync";
 import { rollUpBillingEvent } from "./lib/billingDaily";
+import { trackConversation } from "./lib/conversationStats";
 
 type WrappedCtx = ActivityCtx & { sync: SyncState };
 
@@ -66,6 +67,10 @@ triggers.register("conversations", async (ctx, change) => {
   if (before === after) return;
   if (before) await bumpLeadCount(ctx.innerDb, before, -1);
   if (after) await bumpLeadCount(ctx.innerDb, after, 1);
+});
+
+triggers.register("conversations", async (ctx, change) => {
+  await trackConversation(ctx.innerDb, change.oldDoc, change.newDoc);
 });
 
 triggers.register("contacts", async (ctx, change) => {

@@ -608,6 +608,7 @@ async function deleteWorkspace(ctx: MutationCtx, workspaceId: Id<"workspaces">) 
   const tables = [
     "agents",
     "agentStats",
+    "conversationTotals",
     "channels",
     "products",
     "orders",

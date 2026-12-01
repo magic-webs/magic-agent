@@ -47,6 +47,7 @@ import {
 import { deleteConversation } from "./lib/inbox";
 import { deleteMessage } from "./lib/delivery";
 import { deleteFile } from "./lib/files";
+import { dayKey } from "./lib/dailyStats";
 
 export const DEFAULT_TONE = {
   traits: ["professional", "warm", "clear", "consultative"],
@@ -937,11 +938,7 @@ export const roster = query({
   handler: async (ctx, args) => {
     await requireWorkspace(ctx, args.workspaceId);
 
-    const [conversations, stats, stages] = await Promise.all([
-      ctx.db
-        .query("conversations")
-        .withIndex("by_workspace", (q) => q.eq("workspaceId", args.workspaceId))
-        .collect(),
+    const [stats, stages, totals, today] = await Promise.all([
       ctx.db
         .query("agentStats")
         .withIndex("by_workspace", (q) => q.eq("workspaceId", args.workspaceId))
@@ -950,122 +947,61 @@ export const roster = query({
         .query("leadStages")
         .withIndex("by_workspace", (q) => q.eq("workspaceId", args.workspaceId))
         .collect(),
+      ctx.db
+        .query("conversationTotals")
+        .withIndex("by_workspace", (q) => q.eq("workspaceId", args.workspaceId))
+        .unique(),
+      ctx.db
+        .query("dailyStats")
+        .withIndex("by_workspace_day", (q) =>
+          q.eq("workspaceId", args.workspaceId).eq("day", dayKey(args.now))
+        )
+        .unique(),
     ]);
-
-    // --- per agent --------------------------------------------------------
-    // "Resolved" is a conversation the agent saw through on its own: not
-    // escalated to a human, and not taken over by one from the dashboard.
-    // That is the claim the percentage on the card makes.
-    type Tally = {
-      conversations: number;
-      resolved: number;
-      messages: number;
-      latencyTotal: number;
-      latencyCount: number;
-      // The last thing the agent actually said, for the roster to show behind
-      // its message count.
-      lastText: string | null;
-      lastAt: number | null;
-    };
-    const tallies = new Map<string, Tally>();
-    const tally = (agentId: string): Tally => {
-      let row = tallies.get(agentId);
-      if (!row) {
-        row = {
-          conversations: 0,
-          resolved: 0,
-          messages: 0,
-          latencyTotal: 0,
-          latencyCount: 0,
-          lastText: null,
-          lastAt: null,
-        };
-        tallies.set(agentId, row);
-      }
-      return row;
-    };
-
-    let resolvedTotal = 0;
-    for (const conversation of conversations) {
-      const holder = conversation.activeAgentId ?? conversation.agentId;
-      const row = tally(holder);
-      row.conversations += 1;
-      const resolved =
-        conversation.status !== "escalated" && !conversation.humanHandling;
-      if (resolved) {
-        row.resolved += 1;
-        resolvedTotal += 1;
-      }
-    }
-
-    for (const row of stats) {
-      const tallied = tally(row.agentId);
-      tallied.messages = row.replies;
-      tallied.latencyTotal = row.latencyTotalMs;
-      tallied.latencyCount = row.latencyCount;
-      tallied.lastText = row.lastReplyText ?? null;
-      tallied.lastAt = row.lastReplyAt ?? null;
-    }
 
     const rate = (part: number, whole: number) =>
       whole > 0 ? Math.round((part / whole) * 100) : null;
 
-    const byAgent = [...tallies.entries()].map(([agentId, row]) => ({
-      agentId,
-      conversations: row.conversations,
-      messages: row.messages,
-      resolutionRate: rate(row.resolved, row.conversations),
+    const byAgent = stats.map((row) => ({
+      agentId: row.agentId as string,
+      conversations: row.conversations ?? 0,
+      messages: row.replies,
+      resolutionRate: rate(row.resolved ?? 0, row.conversations ?? 0),
       avgLatencyMs: row.latencyCount
-        ? Math.round(row.latencyTotal / row.latencyCount)
+        ? Math.round(row.latencyTotalMs / row.latencyCount)
         : null,
       lastMessage:
-        row.lastText !== null && row.lastAt !== null
-          ? { text: row.lastText, at: row.lastAt }
+        row.lastReplyText !== undefined && row.lastReplyAt !== undefined
+          ? { text: row.lastReplyText, at: row.lastReplyAt }
           : null,
     }));
 
-    // --- the lead pipeline, for the follow-up desk -------------------------
-    const outcomeOf = new Map(
-      stages.map((stage) => [stage._id as string, stage.outcome])
-    );
-    const dayStart = Date.UTC(
-      new Date(args.now).getUTCFullYear(),
-      new Date(args.now).getUTCMonth(),
-      new Date(args.now).getUTCDate()
-    );
-
-    let leadsToday = 0;
     let openLeads = 0;
     let won = 0;
     let lost = 0;
-    for (const conversation of conversations) {
-      if (conversation.createdAt >= dayStart) leadsToday += 1;
-      // An unfiled conversation is not counted either way: nobody has judged
-      // it yet, which is not the same as it being open.
-      const outcome = conversation.leadStageId
-        ? outcomeOf.get(conversation.leadStageId)
-        : undefined;
-      if (outcome === "open") openLeads += 1;
-      else if (outcome === "won") won += 1;
-      else if (outcome === "lost") lost += 1;
+    for (const stage of stages) {
+      const count = stage.leadCount ?? 0;
+      if (stage.outcome === "open") openLeads += count;
+      else if (stage.outcome === "won") won += count;
+      else if (stage.outcome === "lost") lost += count;
     }
 
     const latencyTotal = stats.reduce((sum, row) => sum + row.latencyTotalMs, 0);
     const latencyCount = stats.reduce((sum, row) => sum + row.latencyCount, 0);
+    const conversations = totals?.conversations ?? 0;
 
     return {
       totals: {
-        conversations: conversations.length,
-        resolutionRate: rate(resolvedTotal, conversations.length),
+        conversations,
+        resolutionRate: rate(totals?.resolved ?? 0, conversations),
         avgLatencyMs: latencyCount
           ? Math.round(latencyTotal / latencyCount)
           : null,
       },
       byAgent,
       leads: {
-        today: leadsToday,
+        today: today?.conversations ?? 0,
         open: openLeads,
-        // Of the leads that actually reached an outcome. Null until one has.
         conversionRate: rate(won, won + lost),
       },
     };

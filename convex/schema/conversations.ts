@@ -12,6 +12,15 @@ import {
   widgetIntake,
 } from "./validators";
 
+const channelCounts = v.object({
+  whatsapp: v.optional(v.number()),
+  instagram: v.optional(v.number()),
+  messenger: v.optional(v.number()),
+  rcs: v.optional(v.number()),
+  telegram: v.optional(v.number()),
+  web: v.optional(v.number()),
+});
+
 export const conversationsTables = {
   channels: defineTable({
     workspaceId: v.id("workspaces"),
@@ -296,7 +305,17 @@ export const conversationsTables = {
     messages: v.number(),
     latencyTotalMs: v.number(),
     latencyCount: v.number(),
+    conversations: v.optional(v.number()),
+    escalated: v.optional(v.number()),
+    channels: v.optional(channelCounts),
   }).index("by_workspace_day", ["workspaceId", "day"]),
+
+  conversationTotals: defineTable({
+    workspaceId: v.id("workspaces"),
+    conversations: v.number(),
+    resolved: v.number(),
+    channels: channelCounts,
+  }).index("by_workspace", ["workspaceId"]),
 
   messages: defineTable({
     workspaceId: v.id("workspaces"),

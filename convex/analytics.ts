@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import { query } from "./_generated/server";
 import { requireArea } from "./lib/auth";
 import { dayKey } from "./lib/dailyStats";
+import { channelsFrom, type Channel } from "./lib/conversationStats";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -32,11 +33,11 @@ export const dashboard = query({
     const windowStart = todayStart - (days - 1) * DAY_MS;
     const previousStart = windowStart - days * DAY_MS;
 
-    const [allConversations, dailyRows] = await Promise.all([
+    const [totals, dailyRows] = await Promise.all([
       ctx.db
-        .query("conversations")
+        .query("conversationTotals")
         .withIndex("by_workspace", (q) => q.eq("workspaceId", args.workspaceId))
-        .collect(),
+        .unique(),
       ctx.db
         .query("dailyStats")
         .withIndex("by_workspace_day", (q) =>
@@ -44,17 +45,6 @@ export const dashboard = query({
         )
         .collect(),
     ]);
-
-    // A thread the marketing desk opened, that the customer has not answered,
-    // is a message sent rather than a conversation had — counting them would
-    // turn one campaign into thousands of "conversations".
-    const conversations = allConversations.filter((row) => !row.marketingOnly);
-
-    type Channel = "whatsapp" | "instagram" | "messenger" | "rcs" | "telegram" | "web";
-    const channelOf = (type: string | undefined): Channel =>
-      type === "whatsapp" || type === "instagram" || type === "messenger" || type === "rcs" || type === "telegram"
-        ? type
-        : "web";
 
     // --- daily series -----------------------------------------------------
     const buckets = new Map<
@@ -76,21 +66,16 @@ export const dashboard = query({
         conversations: 0,
         messages: 0,
         replySeconds: null,
-        channels: { whatsapp: 0, instagram: 0, messenger: 0, rcs: 0, telegram: 0, web: 0 },
+        channels: channelsFrom(undefined),
         escalated: 0,
       });
-    }
-
-    for (const row of conversations) {
-      const bucket = buckets.get(dayKey(row.createdAt));
-      if (!bucket) continue;
-      bucket.conversations += 1;
-      bucket.channels[channelOf(row.channelType)] += 1;
-      if (row.status === "escalated") bucket.escalated += 1;
     }
     for (const row of dailyRows) {
       const bucket = buckets.get(row.day);
       if (!bucket) continue;
+      bucket.conversations = row.conversations ?? 0;
+      bucket.escalated = row.escalated ?? 0;
+      bucket.channels = channelsFrom(row.channels);
       bucket.messages = row.messages;
       if (row.latencyCount > 0) {
         bucket.replySeconds =
@@ -99,67 +84,30 @@ export const dashboard = query({
     }
 
     // --- window vs the window before it, for the stat deltas --------------
-    const inWindow = (timestamp: number) => timestamp >= windowStart;
-    const inPrevious = (timestamp: number) =>
-      timestamp >= previousStart && timestamp < windowStart;
-
-    const count = <T extends { createdAt: number }>(
-      rows: T[],
-      predicate: (timestamp: number) => boolean
-    ) => rows.filter((row) => predicate(row.createdAt)).length;
-
     const windowDay = dayKey(windowStart);
     const sumDays = (inRange: (day: string) => boolean) => {
       const rows = dailyRows.filter((row) => inRange(row.day));
-      const latencyCount = rows.reduce((sum, row) => sum + row.latencyCount, 0);
+      const sum = (pick: (row: (typeof rows)[number]) => number) =>
+        rows.reduce((total, row) => total + pick(row), 0);
+      const latencyCount = sum((row) => row.latencyCount);
       return {
-        messages: rows.reduce((sum, row) => sum + row.messages, 0),
+        conversations: sum((row) => row.conversations ?? 0),
+        messages: sum((row) => row.messages),
+        escalated: sum((row) => row.escalated ?? 0),
         avgLatencyMs: latencyCount
-          ? Math.round(
-              rows.reduce((sum, row) => sum + row.latencyTotalMs, 0) / latencyCount
-            )
+          ? Math.round(sum((row) => row.latencyTotalMs) / latencyCount)
           : null,
       };
     };
     const current = sumDays((day) => day >= windowDay);
     const before = sumDays((day) => day < windowDay);
 
-    // --- breakdowns -------------------------------------------------------
-    let whatsapp = 0;
-    let instagram = 0;
-    let rcs = 0;
-    let telegram = 0;
-    let messenger = 0;
-    let web = 0;
-    for (const conversation of conversations) {
-      if (conversation.channelType === "whatsapp") whatsapp += 1;
-      else if (conversation.channelType === "instagram") instagram += 1;
-      else if (conversation.channelType === "rcs") rcs += 1;
-      else if (conversation.channelType === "telegram") telegram += 1;
-      else if (conversation.channelType === "messenger") messenger += 1;
-      else web += 1;
-    }
-
     return {
       windowDays: days,
       daily: [...buckets.values()],
-      totals: {
-        conversations: count(conversations, inWindow),
-        messages: current.messages,
-        escalated: conversations.filter(
-          (c) => c.status === "escalated" && inWindow(c.createdAt)
-        ).length,
-        avgLatencyMs: current.avgLatencyMs,
-      },
-      previous: {
-        conversations: count(conversations, inPrevious),
-        messages: before.messages,
-        escalated: conversations.filter(
-          (c) => c.status === "escalated" && inPrevious(c.createdAt)
-        ).length,
-        avgLatencyMs: before.avgLatencyMs,
-      },
-      channels: { whatsapp, instagram, messenger, rcs, telegram, web },
+      totals: current,
+      previous: before,
+      channels: channelsFrom(totals?.channels),
     };
   },
 });

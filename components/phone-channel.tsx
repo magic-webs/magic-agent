@@ -95,7 +95,7 @@ export function PhoneChannelDialog({
         });
         toast.add({
           title: "Phone line created",
-          description: "Paste its answer URL into a Plivo application.",
+          description: "Paste its Answer URL into your phone provider.",
           type: "success",
         });
       }
@@ -114,7 +114,7 @@ export function PhoneChannelDialog({
         <DialogHeader>
           <DialogTitle>{channelId ? "Edit phone line" : "Connect a phone line"}</DialogTitle>
           <DialogDescription>
-            Your agent answers calls to a Plivo number and talks to the caller.
+            Your agent answers calls to your number and talks to the caller.
           </DialogDescription>
         </DialogHeader>
 
@@ -125,7 +125,7 @@ export function PhoneChannelDialog({
               <Input id="p-name" value={form.name} onChange={(e) => set({ name: e.target.value })} />
             </div>
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor="p-number">Plivo number</Label>
+              <Label htmlFor="p-number">Phone number</Label>
               <Input
                 id="p-number"
                 inputMode="tel"
@@ -207,16 +207,16 @@ export function PhoneSetup({ channelKey, number }: { channelKey: string; number?
   return (
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
       <div className="flex min-w-0 flex-col gap-3">
-        <UrlRow label="Answer URL" value={`${CONVEX_SITE}/plivo/answer/${channelKey}`} />
-        <UrlRow label="Hangup URL" value={`${CONVEX_SITE}/plivo/hangup/${channelKey}`} />
+        <UrlRow label="Answer URL" value={`${CONVEX_SITE}/voice/answer/${channelKey}`} />
+        <UrlRow label="Hangup URL" value={`${CONVEX_SITE}/voice/hangup/${channelKey}`} />
       </div>
       <div className="flex flex-col gap-2 rounded-xl border border-border bg-muted/30 p-4">
         <p className="flex items-center gap-1.5 text-sm font-medium">
           <HugeiconsIcon icon={InformationCircleIcon} strokeWidth={2} className="size-4 text-muted-foreground" />
-          Connect it in Plivo
+          Connect it to your number
         </p>
         <ol className="list-decimal space-y-1 pl-4 text-xs text-muted-foreground">
-          <li>In Plivo, open Applications and create an XML application.</li>
+          <li>In your phone provider's console, open Applications and create an XML application.</li>
           <li>Paste the Answer URL and the Hangup URL, both with the POST method.</li>
           <li>
             Open Phone Numbers, choose {number ?? "your number"}, set Application type to

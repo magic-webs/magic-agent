@@ -1209,7 +1209,7 @@ const GONE_WHEN_DELETED: Record<ChannelKind, string> = {
 const AFTER_ROTATE: Record<ChannelKind, string> = {
   web: "The script tag already on your website stops loading the moment this changes. You will need to paste the new one in its place.",
   voice: "The script tag already on your website stops loading the moment this changes. You will need to paste the new one in its place.",
-  phone: "Calls stop being answered until you paste the new Answer and Hangup URLs into your Plivo application.",
+  phone: "Calls stop being answered until you paste the new Answer and Hangup URLs into your phone provider.",
   instagram: "",
   whatsapp: "Inbound messages stop until you set the new URL in Meta and verify it again. Conversations already received are untouched.",
   rcs: "Inbound messages stop until you set the new URL with your RCS provider. Conversations already received are untouched.",

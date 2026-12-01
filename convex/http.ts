@@ -1449,10 +1449,10 @@ async function plivoRequest(request: Request) {
 }
 
 const plivoListen = (callId: string) =>
-  plivoXml.record(`${plivoBase()}/plivo/recorded/${callId}`);
+  plivoXml.record(`${plivoBase()}/voice/recorded/${callId}`);
 
 const plivoWaitForReply = (callId: string) =>
-  [plivoXml.wait(1), plivoXml.redirect(`${plivoBase()}/plivo/poll/${callId}`)];
+  [plivoXml.wait(1), plivoXml.redirect(`${plivoBase()}/voice/poll/${callId}`)];
 
 function plivoSilence(callId: string, silences: number) {
   if (silences >= PLIVO_MAX_SILENCES) {
@@ -1461,74 +1461,73 @@ function plivoSilence(callId: string, silences: number) {
   return plivoXml.respond(plivoXml.speak("Are you still there?"), plivoListen(callId));
 }
 
-http.route({
-  pathPrefix: "/plivo/",
-  method: "POST",
-  handler: httpAction(async (ctx, request) => {
-    const field = await plivoRequest(request);
-    if (!field) return new Response("Forbidden", { status: 403 });
-    const [, , kind, id] = new URL(request.url).pathname.split("/");
+const phoneCallHandler = httpAction(async (ctx, request) => {
+  const field = await plivoRequest(request);
+  if (!field) return new Response("Forbidden", { status: 403 });
+  const [, , kind, id] = new URL(request.url).pathname.split("/");
 
-    if (kind === "answer") {
-      const line = await ctx.runQuery(internal.phone.lineByKey, { channelKey: id ?? "" });
-      const callUuid = field("CallUUID");
-      if (!line || !callUuid) {
-        return plivoXml.respond(plivoXml.speak("Sorry, this line is not available right now."), plivoXml.hangup());
-      }
-      const callId = await ctx.runMutation(internal.phone.startCall, {
-        channelId: line.channelId,
-        workspaceId: line.workspaceId,
-        callUuid,
-        caller: callerNumber(field("From")) ?? `call-${callUuid}`,
-      });
-      const greeting = await ctx.runAction(internal.engine.greetPhone, { channelId: line.channelId }).catch(() => null);
-      return plivoXml.respond(
-        greeting ? plivoXml.play(greeting.url) : plivoXml.speak("Hello, how can I help you?"),
-        plivoListen(callId)
-      );
+  if (kind === "answer") {
+    const line = await ctx.runQuery(internal.phone.lineByKey, { channelKey: id ?? "" });
+    const callUuid = field("CallUUID");
+    if (!line || !callUuid) {
+      return plivoXml.respond(plivoXml.speak("Sorry, this line is not available right now."), plivoXml.hangup());
     }
+    const callId = await ctx.runMutation(internal.phone.startCall, {
+      channelId: line.channelId,
+      workspaceId: line.workspaceId,
+      callUuid,
+      caller: callerNumber(field("From")) ?? `call-${callUuid}`,
+    });
+    const greeting = await ctx.runAction(internal.engine.greetPhone, { channelId: line.channelId }).catch(() => null);
+    return plivoXml.respond(
+      greeting ? plivoXml.play(greeting.url) : plivoXml.speak("Hello, how can I help you?"),
+      plivoListen(callId)
+    );
+  }
 
-    if (kind === "hangup") {
-      const callUuid = field("CallUUID");
-      if (callUuid) await ctx.runMutation(internal.phone.endCall, { callUuid });
-      return new Response("ok");
+  if (kind === "hangup") {
+    const callUuid = field("CallUUID");
+    if (callUuid) await ctx.runMutation(internal.phone.endCall, { callUuid });
+    return new Response("ok");
+  }
+
+  const callId = id as Id<"phoneCalls">;
+  const call = await ctx.runQuery(internal.phone.getCall, { callId }).catch(() => null);
+  if (!call || call.status === "ended") return plivoXml.respond(plivoXml.hangup());
+
+  if (kind === "recorded") {
+    const recordUrl = field("RecordUrl");
+    const duration = Number(field("RecordingDuration") ?? "0");
+    if (!recordUrl || !(duration >= 1)) {
+      const state = await ctx.runMutation(internal.phone.setStatus, { callId, status: "listening", silence: true });
+      return plivoSilence(callId, state?.silences ?? PLIVO_MAX_SILENCES);
     }
+    await ctx.runMutation(internal.phone.setStatus, { callId, status: "thinking" });
+    await ctx.scheduler.runAfter(0, internal.engine.respondFromPhone, { callId, recordUrl });
+    return plivoXml.respond(...plivoWaitForReply(callId));
+  }
 
-    const callId = id as Id<"phoneCalls">;
-    const call = await ctx.runQuery(internal.phone.getCall, { callId }).catch(() => null);
-    if (!call || call.status === "ended") return plivoXml.respond(plivoXml.hangup());
-
-    if (kind === "recorded") {
-      const recordUrl = field("RecordUrl");
-      const duration = Number(field("RecordingDuration") ?? "0");
-      if (!recordUrl || !(duration >= 1)) {
-        const state = await ctx.runMutation(internal.phone.setStatus, { callId, status: "listening", silence: true });
-        return plivoSilence(callId, state?.silences ?? PLIVO_MAX_SILENCES);
-      }
-      await ctx.runMutation(internal.phone.setStatus, { callId, status: "thinking" });
-      await ctx.scheduler.runAfter(0, internal.engine.respondFromPhone, { callId, recordUrl });
-      return plivoXml.respond(...plivoWaitForReply(callId));
+  if (kind === "poll") {
+    if (call.status === "ready" && call.replyUrl) {
+      await ctx.runMutation(internal.phone.setStatus, { callId, status: "listening" });
+      return plivoXml.respond(plivoXml.play(call.replyUrl), plivoListen(callId));
     }
-
-    if (kind === "poll") {
-      if (call.status === "ready" && call.replyUrl) {
-        await ctx.runMutation(internal.phone.setStatus, { callId, status: "listening" });
-        return plivoXml.respond(plivoXml.play(call.replyUrl), plivoListen(callId));
-      }
-      if (call.status === "silent") {
-        await ctx.runMutation(internal.phone.setStatus, { callId, status: "listening" });
-        return plivoSilence(callId, call.silences);
-      }
-      const stuck = call.status === "thinking" && Date.now() - (call.thinkingSince ?? 0) > PLIVO_THINKING_LIMIT_MS;
-      if (call.status === "failed" || stuck || call.status !== "thinking") {
-        await ctx.runMutation(internal.phone.setStatus, { callId, status: "listening" });
-        return plivoXml.respond(plivoXml.speak("Sorry, I had trouble with that. Could you say it again?"), plivoListen(callId));
-      }
-      return plivoXml.respond(...plivoWaitForReply(callId));
+    if (call.status === "silent") {
+      await ctx.runMutation(internal.phone.setStatus, { callId, status: "listening" });
+      return plivoSilence(callId, call.silences);
     }
+    const stuck = call.status === "thinking" && Date.now() - (call.thinkingSince ?? 0) > PLIVO_THINKING_LIMIT_MS;
+    if (call.status === "failed" || stuck || call.status !== "thinking") {
+      await ctx.runMutation(internal.phone.setStatus, { callId, status: "listening" });
+      return plivoXml.respond(plivoXml.speak("Sorry, I had trouble with that. Could you say it again?"), plivoListen(callId));
+    }
+    return plivoXml.respond(...plivoWaitForReply(callId));
+  }
 
-    return new Response("Not found", { status: 404 });
-  }),
+  return new Response("Not found", { status: 404 });
 });
+
+http.route({ pathPrefix: "/plivo/", method: "POST", handler: phoneCallHandler });
+http.route({ pathPrefix: "/voice/", method: "POST", handler: phoneCallHandler });
 
 export default http;

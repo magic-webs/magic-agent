@@ -74,6 +74,7 @@ import type * as lib_charge from "../lib/charge.js";
 import type * as lib_closing from "../lib/closing.js";
 import type * as lib_contactActivity from "../lib/contactActivity.js";
 import type * as lib_contactClean from "../lib/contactClean.js";
+import type * as lib_conversationStats from "../lib/conversationStats.js";
 import type * as lib_crm from "../lib/crm.js";
 import type * as lib_currency from "../lib/currency.js";
 import type * as lib_dailyStats from "../lib/dailyStats.js";
@@ -295,6 +296,7 @@ declare const fullApi: ApiFromModules<{
   "lib/closing": typeof lib_closing;
   "lib/contactActivity": typeof lib_contactActivity;
   "lib/contactClean": typeof lib_contactClean;
+  "lib/conversationStats": typeof lib_conversationStats;
   "lib/crm": typeof lib_crm;
   "lib/currency": typeof lib_currency;
   "lib/dailyStats": typeof lib_dailyStats;

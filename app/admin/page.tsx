@@ -69,7 +69,7 @@ function tokens(count: number): string {
  * page where it is done. The detail lives one click away, under Tokens & cost.
  */
 export default function AdminOverviewPage() {
-  const workspaces = useCachedQuery(api.workspaces.list, {});
+  const workspaces = useCachedQuery(api.workspaces.names, {});
   const access = useCachedQuery(api.authDb.accessSummary, {});
   const { data: usage } = useAdminSummary(WINDOW_DAYS);
 

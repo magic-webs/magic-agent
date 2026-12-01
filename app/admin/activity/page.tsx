@@ -73,7 +73,7 @@ function ActivityLog() {
     router.replace(`${pathname}${next.size ? `?${next}` : ""}`);
   };
 
-  const workspaces = useCachedQuery(api.workspaces.list, {});
+  const workspaces = useCachedQuery(api.workspaces.names, {});
   const actors = useCachedQuery(api.activity.actors, {
     workspaceId: workspaceId || undefined,
   });

@@ -193,6 +193,27 @@ export const list = query({
   },
 });
 
+export const names = query({
+  args: {},
+  handler: async (ctx) => {
+    const principal = await requireStaff(ctx);
+    const all = await ctx.db.query("workspaces").collect();
+    const allowed = principal.workspaceIds;
+    const workspaces = (
+      allowed ? all.filter((workspace) => allowed.includes(workspace._id)) : all
+    ).sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+    return await Promise.all(
+      workspaces.map(async (workspace) => ({
+        _id: workspace._id,
+        name: workspace.name,
+        slug: workspace.slug,
+        status: workspace.status,
+        logoSrc: await logoSrcFor(ctx, workspace),
+      }))
+    );
+  },
+});
+
 export const getBySlug = query({
   args: { slug: v.string() },
   handler: async (ctx, args) => {

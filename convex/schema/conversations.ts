@@ -232,6 +232,7 @@ export const conversationsTables = {
     leadTagsPinned: v.optional(v.boolean()),
     reviewedAt: v.optional(v.number()),
     reviewDueAt: v.optional(v.number()),
+    awaitingAt: v.optional(v.number()),
     followUpCount: v.optional(v.number()),
     lastFollowUpAt: v.optional(v.number()),
     marketingOnly: v.optional(v.boolean()),
@@ -262,6 +263,13 @@ export const conversationsTables = {
       "workspaceId",
       "status",
       "marketingOnly",
+      "lastMessageAt",
+    ])
+    .index("by_workspace_awaitingAt", ["workspaceId", "awaitingAt"])
+    .index("by_workspace_marketingOnly_channelType_lastMessageAt", [
+      "workspaceId",
+      "marketingOnly",
+      "channelType",
       "lastMessageAt",
     ])
     .index("by_workspace_assignedMemberId_lastMessageAt", [

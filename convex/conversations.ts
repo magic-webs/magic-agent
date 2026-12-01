@@ -195,6 +195,16 @@ export async function inboxPage(
       : undefined;
   const term = args.search?.trim().slice(0, 100);
 
+  const byAssignee: { member: Id<"teamMembers"> | undefined } | null =
+    args.assignee === "unassigned"
+      ? { member: undefined }
+      : args.assignee
+        ? { member: args.assignee }
+        : limit && !limit.withUnassigned
+          ? { member: limit.memberId }
+          : null;
+  const channelType = args.channelType;
+
   const conversations = ctx.db.query("conversations");
   const range = term
     ? conversations.withSearchIndex("search_inbox", (q) => {
@@ -207,11 +217,8 @@ export async function inboxPage(
       })
     : unread
       ? conversations
-          .withIndex("by_workspace_role_lastMessageAt", (q) =>
-            q
-              .eq("workspaceId", workspaceId)
-              .eq("lastMessageRole", "user")
-              .gte("lastMessageAt", since)
+          .withIndex("by_workspace_awaitingAt", (q) =>
+            q.eq("workspaceId", workspaceId).gte("awaitingAt", since)
           )
           .order("desc")
       : status
@@ -224,11 +231,30 @@ export async function inboxPage(
                 .gte("lastMessageAt", since)
             )
             .order("desc")
-        : conversations
-            .withIndex("by_workspace_marketingOnly_lastMessageAt", (q) =>
-              q.eq("workspaceId", workspaceId).eq("marketingOnly", undefined).gte("lastMessageAt", since)
-            )
-            .order("desc");
+        : byAssignee
+          ? conversations
+              .withIndex("by_workspace_assignedMemberId_lastMessageAt", (q) =>
+                q
+                  .eq("workspaceId", workspaceId)
+                  .eq("assignedMemberId", byAssignee.member)
+                  .gte("lastMessageAt", since)
+              )
+              .order("desc")
+          : channelType
+            ? conversations
+                .withIndex("by_workspace_marketingOnly_channelType_lastMessageAt", (q) =>
+                  q
+                    .eq("workspaceId", workspaceId)
+                    .eq("marketingOnly", undefined)
+                    .eq("channelType", channelType)
+                    .gte("lastMessageAt", since)
+                )
+                .order("desc")
+            : conversations
+                .withIndex("by_workspace_marketingOnly_lastMessageAt", (q) =>
+                  q.eq("workspaceId", workspaceId).eq("marketingOnly", undefined).gte("lastMessageAt", since)
+                )
+                .order("desc");
 
   const filtered = range.filter((q) => {
     // A thread a send opened stays out until the person answers it.

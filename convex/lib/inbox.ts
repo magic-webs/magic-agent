@@ -48,6 +48,13 @@ export function isAwaitingReply(conversation: Counted): boolean {
   );
 }
 
+export function awaitingAt(
+  conversation: Counted & Pick<Conversation, "lastMessageAt">
+): number | undefined {
+  if (conversation.marketingOnly || !isAwaitingReply(conversation)) return undefined;
+  return conversation.lastMessageAt;
+}
+
 export function countsOf(conversation: Counted): InboxCounts {
   if (conversation.marketingOnly) return EMPTY_INBOX_COUNTS;
   const unread = isAwaitingReply(conversation);

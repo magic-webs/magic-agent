@@ -57,7 +57,7 @@ const STATUS_BADGE: Record<string, { label: string; variant: "secondary" | "dest
 export default function AdminAccessPage() {
   const { can } = useSession();
   const managesAccess = can("access");
-  const workspaces = useCachedQuery(api.workspaces.list, managesAccess ? {} : "skip");
+  const workspaces = useCachedQuery(api.workspaces.names, managesAccess ? {} : "skip");
   const access = useCachedQuery(api.authDb.accessSummary, managesAccess ? {} : "skip");
 
   const accessById = new Map(

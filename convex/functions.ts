@@ -17,6 +17,7 @@ import { bumpLeadCount } from "./lib/leadStageCounts";
 import { contactChanged, isMirrored, newSyncState, SYNC_BATCH, type SyncState } from "./lib/marketingSync";
 import { rollUpBillingEvent } from "./lib/billingDaily";
 import { trackConversation } from "./lib/conversationStats";
+import { awaitingAt } from "./lib/inbox";
 
 type WrappedCtx = ActivityCtx & { sync: SyncState };
 
@@ -56,8 +57,9 @@ for (const [table, areas] of Object.entries(TABLE_AREAS) as [TableNames, string[
 triggers.register("conversations", async (ctx, change) => {
   if (!change.newDoc) return;
   const due = reviewDueAt(change.newDoc);
-  if (due !== change.newDoc.reviewDueAt) {
-    await ctx.innerDb.patch(change.id, { reviewDueAt: due });
+  const awaiting = awaitingAt(change.newDoc);
+  if (due !== change.newDoc.reviewDueAt || awaiting !== change.newDoc.awaitingAt) {
+    await ctx.innerDb.patch(change.id, { reviewDueAt: due, awaitingAt: awaiting });
   }
 });
 

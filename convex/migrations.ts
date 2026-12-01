@@ -33,6 +33,7 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { buildSearchBlob } from "./lib/shared";
 import { reviewDueAt } from "./lib/reviewDue";
+import { awaitingAt } from "./lib/inbox";
 import { eventKey, READ_HOUR_BUCKETS, readHourOf } from "./lib/marketingStats";
 import { failureCode } from "./lib/metaErrors";
 import { tally } from "./lib/audienceCounts";
@@ -1307,7 +1308,7 @@ export const audienceOnlyContacts = internalMutation({
 //
 //   bunx convex run migrations:reviewDue
 //
-// Fills `reviewDueAt` on conversations written before the trigger existed.
+// Fills `reviewDueAt` and `awaitingAt` on conversations written before the trigger existed.
 // ---------------------------------------------------------------------------
 
 const REVIEW_DUE_BATCH = 200;
@@ -1321,8 +1322,9 @@ export const reviewDue = internalMutation({
     let set = 0;
     for (const row of page.page) {
       const due = reviewDueAt(row);
-      if (due === row.reviewDueAt) continue;
-      await ctx.db.patch("conversations", row._id, { reviewDueAt: due });
+      const awaiting = awaitingAt(row);
+      if (due === row.reviewDueAt && awaiting === row.awaitingAt) continue;
+      await ctx.db.patch("conversations", row._id, { reviewDueAt: due, awaitingAt: awaiting });
       set++;
     }
     if (!page.isDone) {

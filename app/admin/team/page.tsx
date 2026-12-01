@@ -398,7 +398,7 @@ function RemoveButton({ member }: { member: TeamRow }) {
 
 export default function AdminTeamPage() {
   const team = useCachedQuery(api.authDb.listAdmins, {});
-  const workspaces = useCachedQuery(api.workspaces.list, {});
+  const workspaces = useCachedQuery(api.workspaces.names, {});
   const roles = useCachedQuery(api.adminRoles.list, {});
   const { me } = useSession();
   const roleById = new Map((roles ?? []).map((role) => [role._id as string, role]));

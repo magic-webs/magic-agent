@@ -46,7 +46,7 @@ export function WorkspaceSwitcher({
 }) {
   const { isMobile } = useSidebar();
   // Admin-only query, so it is skipped rather than refused for a company.
-  const all = useCachedQuery(api.workspaces.list, isAdmin ? {} : "skip");
+  const all = useCachedQuery(api.workspaces.names, isAdmin ? {} : "skip");
   const own = useCachedQuery(api.workspaces.mine, isAdmin ? "skip" : {});
   const workspaces = isAdmin ? all : own;
   const pathname = usePathname();

@@ -36,7 +36,7 @@ import {
  */
 export function AdminSwitcher() {
   const { isMobile } = useSidebar();
-  const workspaces = useCachedQuery(api.workspaces.list, {});
+  const workspaces = useCachedQuery(api.workspaces.names, {});
 
   // Same neutral tile as the workspace sidebar: the mark is teal and grey on
   // transparency, so a filled brand tile would muddy it.

@@ -123,7 +123,7 @@ export function Composer({ broadcast }: { broadcast?: Broadcast }) {
   const router = useRouter();
   const modifies = useSession().canModify("notifications");
   const settings = useCachedQuery(api.platformNotifications.settings, {});
-  const workspaces = useCachedQuery(api.workspaces.list, {});
+  const workspaces = useCachedQuery(api.workspaces.names, {});
   const save = useMutation(api.platformNotifications.save);
   const send = useMutation(api.platformNotifications.send);
   const cancel = useMutation(api.platformNotifications.cancel);

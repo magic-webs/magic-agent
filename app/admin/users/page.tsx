@@ -346,7 +346,7 @@ function RemoveButton({ user }: { user: UserRow }) {
 
 export default function AdminUsersPage() {
   const users = useCachedQuery(api.users.list, {});
-  const workspaces = useCachedQuery(api.workspaces.list, {});
+  const workspaces = useCachedQuery(api.workspaces.names, {});
   const modifies = useSession().canModify("users");
 
   const options: WorkspaceOption[] = (workspaces ?? []).map((workspace) => ({

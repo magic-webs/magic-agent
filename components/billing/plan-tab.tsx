@@ -207,7 +207,7 @@ export function PlanTab() {
         <Alert>
           <HugeiconsIcon icon={Invoice01Icon} strokeWidth={2} />
           <AlertTitle>
-            Only the account&apos;s own login can change the plan
+            You can view the plan but not change it
           </AlertTitle>
           <AlertDescription>
             You can see what the workspace is on and what it pays. Ask whoever

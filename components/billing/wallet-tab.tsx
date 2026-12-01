@@ -288,7 +288,7 @@ function BalanceCard({ data, now }: { data: Summary; now: number }) {
       {!data.isOwner ? (
         <CardFooter>
           <p className="text-xs text-muted-foreground">
-            Only the account&apos;s own login can top up or change
+            Your role cannot top up or change
             auto-recharge.
           </p>
         </CardFooter>

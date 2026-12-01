@@ -15,6 +15,7 @@ import {
   requireModify,
   requireScope,
   requireScopedWorkspace,
+  requireArea,
   requireWorkspace,
 } from "./lib/auth";
 import {
@@ -362,7 +363,7 @@ export const workspaceSummary = query({
     now: v.number(),
   },
   handler: async (ctx, args) => {
-    await requireWorkspace(ctx, args.workspaceId);
+    await requireArea(ctx, args.workspaceId, "billing_usage");
     const workspace = await ctx.db.get("workspaces", args.workspaceId);
     if (!workspace) throw new ConvexError("Workspace not found");
 
@@ -469,7 +470,7 @@ export const ledger = query({
   },
   handler: async (ctx, args) => {
     const showsMessage = isFullAdmin(
-      await requireWorkspace(ctx, args.workspaceId)
+      await requireArea(ctx, args.workspaceId, "billing_usage")
     );
     const category = args.category;
 

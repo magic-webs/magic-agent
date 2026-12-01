@@ -14,7 +14,6 @@ import {
 import { SelectField } from "@/components/select-field";
 import { useWorkspace } from "@/components/workspace-provider";
 import { useAccess } from "@/components/use-access";
-import { WorkspaceAccessCard } from "@/components/workspace-access";
 import { TwoFactorCard } from "@/components/two-factor-card";
 import { PasskeysCard } from "@/components/passkeys-card";
 import { McpConnectorCard } from "@/components/mcp-connector-card";
@@ -205,24 +204,6 @@ export default function WorkspaceSettingsPage() {
           </TabsList>
 
           <TabsContent value="access" className="flex flex-col gap-4">
-            <Card>
-              <CardHeader>
-                <CardTitle>Workspace access</CardTitle>
-                <CardDescription>
-                  How the company signs in to this workspace. Passwords are generated
-                  by an administrator, shown once, and stored hashed. A login can be
-                  open in one place at a time — signing in somewhere new signs the
-                  old place out.
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <WorkspaceAccessCard
-                  workspaceId={workspace._id}
-                  workspaceName={workspace.slug}
-                />
-              </CardContent>
-            </Card>
-
             {/* The signed-in login's own: the company's, or a human agent's. */}
             <TwoFactorCard />
             <PasskeysCard />

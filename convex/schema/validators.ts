@@ -151,7 +151,10 @@ export const workspaceArea = v.union(
   v.literal("marketing"),
   v.literal("social"),
   v.literal("notifications"),
-  v.literal("integrations")
+  v.literal("integrations"),
+  v.literal("billing_plan"),
+  v.literal("billing_wallet"),
+  v.literal("billing_usage")
 );
 
 export const areaLevel = v.union(v.literal("none"), v.literal("view"), v.literal("edit"));

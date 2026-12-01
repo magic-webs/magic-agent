@@ -68,4 +68,7 @@ export const AREA_HOME: Record<WorkspaceArea, string> = {
   social: "/social",
   notifications: "/notifications",
   integrations: "/integrations",
+  billing_plan: "/billing?tab=plan",
+  billing_wallet: "/billing?tab=wallet",
+  billing_usage: "/billing?tab=usage",
 };

@@ -12,7 +12,8 @@ import {
 } from "./_generated/server";
 import { internalMutation, mutation } from "./functions";
 import { internal } from "./_generated/api";
-import { requireOwner, requireScopedWorkspace, requireWorkspace } from "./lib/auth";
+import { accessOf, requireArea, requireScopedWorkspace } from "./lib/auth";
+import { allows } from "./lib/access";
 import {
   accountFor,
   billingContact,
@@ -43,7 +44,7 @@ const MANDATE_CAP_MICROS = APPROVAL_LIMIT_MICROS;
 export const summary = query({
   args: { workspaceId: v.id("workspaces"), now: v.number() },
   handler: async (ctx, args) => {
-    const principal = await requireWorkspace(ctx, args.workspaceId);
+    const principal = await requireArea(ctx, args.workspaceId, "billing_wallet");
     const settings = (await billingTermsFor(ctx, args.workspaceId))?.settings;
     if (!settings) return null;
 
@@ -78,7 +79,7 @@ export const summary = query({
     const contact = workspace ? billingContact(account, workspace) : null;
 
     return {
-      isOwner: principal.role !== "member",
+      isOwner: allows(accessOf(principal), "billing_wallet", "edit"),
       razorpayKeyId: razorpayConfig()?.keyId ?? null,
       currency: settings.currency,
       gstPercent: settings.gstPercent,
@@ -120,7 +121,7 @@ export const transactions = query({
     paginationOpts: paginationOptsValidator,
   },
   handler: async (ctx, args) => {
-    await requireWorkspace(ctx, args.workspaceId);
+    await requireArea(ctx, args.workspaceId, "billing_wallet");
     return await ctx.db
       .query("walletTransactions")
       .withIndex("by_workspace_createdAt", (q) =>
@@ -143,7 +144,7 @@ export const updatePreferences = mutation({
     rechargeAmount: v.number(),
   },
   handler: async (ctx, args) => {
-    await requireOwner(ctx, args.workspaceId);
+    await requireArea(ctx, args.workspaceId, "billing_wallet", "edit");
     const settings = (await billingTermsFor(ctx, args.workspaceId))?.settings;
     if (!settings) throw new ConvexError("Billing is not switched on yet.");
     if (!Number.isFinite(args.threshold) || args.threshold < 0) {
@@ -194,7 +195,7 @@ export const updatePreferences = mutation({
 export const removeMandate = mutation({
   args: { workspaceId: v.id("workspaces") },
   handler: async (ctx, args) => {
-    await requireOwner(ctx, args.workspaceId);
+    await requireArea(ctx, args.workspaceId, "billing_wallet", "edit");
     const account = await accountFor(ctx, args.workspaceId);
     if (!account?.mandateTokenId) return null;
     if (account.razorpayCustomerId) {
@@ -276,7 +277,7 @@ export const createTopUp = internalMutation({
     ),
   },
   handler: async (ctx, args) => {
-    await requireOwner(ctx, args.workspaceId);
+    await requireArea(ctx, args.workspaceId, "billing_wallet", "edit");
     const settings = (await billingTermsFor(ctx, args.workspaceId))?.settings;
     if (!settings) throw new ConvexError("Billing is not switched on yet.");
     const workspace = await ctx.db.get("workspaces", args.workspaceId);
@@ -405,7 +406,7 @@ export const saveCustomer = internalMutation({
 export const confirmContext = internalQuery({
   args: { workspaceId: v.id("workspaces"), razorpayOrderId: v.string() },
   handler: async (ctx, args) => {
-    await requireOwner(ctx, args.workspaceId);
+    await requireArea(ctx, args.workspaceId, "billing_wallet", "edit");
     const row = await ctx.db
       .query("billingPayments")
       .withIndex("by_order", (q) =>

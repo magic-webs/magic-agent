@@ -5,6 +5,8 @@ import { BillingPanel } from "@/components/billing/billing-panel";
 import { PlanTab } from "@/components/billing/plan-tab";
 import { WalletTab } from "@/components/billing/wallet-tab";
 import { SelectField } from "@/components/select-field";
+import { useAccess } from "@/components/use-access";
+import type { WorkspaceArea } from "@/convex/lib/access";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
@@ -16,8 +18,11 @@ import {
 const TABS = ["plan", "wallet", "usage"] as const;
 type Tab = (typeof TABS)[number];
 
-const isTab = (value: string | null): value is Tab =>
-  TABS.includes(value as Tab);
+const TAB_AREA: Record<Tab, WorkspaceArea> = {
+  plan: "billing_plan",
+  wallet: "billing_wallet",
+  usage: "billing_usage",
+};
 
 const PERIODS = [
   { value: "7", label: "Last 7 days" },
@@ -33,8 +38,11 @@ export default function BillingPage() {
   const params = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
+  const access = useAccess();
+  const shown = TABS.filter((name) => access.canView(TAB_AREA[name]));
   const requested = params.get("tab");
-  const tab: Tab = isTab(requested) ? requested : "plan";
+  const tab: Tab | undefined =
+    shown.find((name) => name === requested) ?? shown[0];
   // The usage period rides in the URL too, so its picker can sit on the tab
   // row, level with the tabs, rather than on a line of its own.
   const period =
@@ -55,43 +63,62 @@ export default function BillingPage() {
         </h1>
       </header>
 
-      <Tabs
-        value={tab}
-        onValueChange={(next) => setParam("tab", String(next))}
-        className="min-w-0 gap-4"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <TabsList>
-            <TabsTrigger value="plan">
-              <HugeiconsIcon icon={Invoice01Icon} strokeWidth={2} /> Plan
-            </TabsTrigger>
-            <TabsTrigger value="wallet">
-              <HugeiconsIcon icon={Wallet01Icon} strokeWidth={2} /> Wallet
-            </TabsTrigger>
-            <TabsTrigger value="usage">
-              <HugeiconsIcon icon={ChartColumnIcon} strokeWidth={2} /> Message usage
-            </TabsTrigger>
-          </TabsList>
-          {tab === "usage" ? (
-            <SelectField
-              value={period}
-              onValueChange={(next) => setParam("days", next)}
-              options={PERIODS}
-              aria-label="Period"
-            />
-          ) : null}
-        </div>
+      {access.loading ? null : !tab ? (
+        <p className="text-sm text-muted-foreground">
+          Your role does not open billing.
+        </p>
+      ) : (
+        <Tabs
+          value={tab}
+          onValueChange={(next) => setParam("tab", String(next))}
+          className="min-w-0 gap-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <TabsList>
+              {shown.includes("plan") ? (
+                <TabsTrigger value="plan">
+                  <HugeiconsIcon icon={Invoice01Icon} strokeWidth={2} /> Plan
+                </TabsTrigger>
+              ) : null}
+              {shown.includes("wallet") ? (
+                <TabsTrigger value="wallet">
+                  <HugeiconsIcon icon={Wallet01Icon} strokeWidth={2} /> Wallet
+                </TabsTrigger>
+              ) : null}
+              {shown.includes("usage") ? (
+                <TabsTrigger value="usage">
+                  <HugeiconsIcon icon={ChartColumnIcon} strokeWidth={2} />{" "}
+                  Message usage
+                </TabsTrigger>
+              ) : null}
+            </TabsList>
+            {tab === "usage" ? (
+              <SelectField
+                value={period}
+                onValueChange={(next) => setParam("days", next)}
+                options={PERIODS}
+                aria-label="Period"
+              />
+            ) : null}
+          </div>
 
-        <TabsContent value="plan">
-          <PlanTab />
-        </TabsContent>
-        <TabsContent value="wallet">
-          <WalletTab />
-        </TabsContent>
-        <TabsContent value="usage">
-          <BillingPanel days={Number(period)} />
-        </TabsContent>
-      </Tabs>
+          {tab === "plan" ? (
+            <TabsContent value="plan">
+              <PlanTab />
+            </TabsContent>
+          ) : null}
+          {tab === "wallet" ? (
+            <TabsContent value="wallet">
+              <WalletTab />
+            </TabsContent>
+          ) : null}
+          {tab === "usage" ? (
+            <TabsContent value="usage">
+              <BillingPanel days={Number(period)} />
+            </TabsContent>
+          ) : null}
+        </Tabs>
+      )}
     </div>
   );
 }

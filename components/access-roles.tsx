@@ -6,7 +6,7 @@ import { useCachedQuery } from "@/lib/use-cached-query";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import { AREAS, type AreaLevel, type ChatScope, type WorkspaceArea } from "@/convex/lib/access";
+import { AREAS, BILLING_AREAS, type AreaLevel, type ChatScope, type WorkspaceArea } from "@/convex/lib/access";
 import { SelectField } from "@/components/select-field";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -47,11 +47,16 @@ export const AREA_LABEL: Record<WorkspaceArea, string> = {
   social: "Social",
   notifications: "Notifications",
   integrations: "Integrations",
+  billing_plan: "Billing · Plan",
+  billing_wallet: "Billing · Wallet",
+  billing_usage: "Billing · Message usage",
 };
 
 const AREA_HINT: Partial<Record<WorkspaceArea, string>> = {
   build: "Company profile, knowledge, catalogue, record books, agents, tools, channels",
   leads: "Stages, contacts, orders and record books' entries",
+  billing_plan: "Edit lets them change the plan, extra agents and billing details",
+  billing_wallet: "Edit lets them top up and change auto-recharge",
 };
 
 export const CHAT_LABEL: Record<ChatScope, string> = {
@@ -93,6 +98,7 @@ function draftOf(role: Role | null): Draft {
       canExport: false,
     };
   }
+  for (const area of BILLING_AREAS) areas[area] = "view";
   for (const row of role.areas) areas[row.area] = row.level;
   return {
     name: role.name,
@@ -332,7 +338,9 @@ function RoleDialog({
                     size="sm"
                     spacing={0}
                   >
-                    {LEVELS.map((level) => (
+                    {LEVELS.filter(
+                      (level) => area !== "billing_usage" || level.value !== "edit"
+                    ).map((level) => (
                       <ToggleGroupItem key={level.value} value={level.value}>
                         {level.label}
                       </ToggleGroupItem>

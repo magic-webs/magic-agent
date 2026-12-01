@@ -11,6 +11,7 @@ import { WorkspaceProvider } from "@/components/workspace-provider";
 import { WorkspaceTheme } from "@/components/workspace-theme";
 import { useSession } from "@/components/use-session";
 import { AREA_HOME, areaOfPath, useAccess } from "@/components/use-access";
+import { BILLING_AREAS } from "@/convex/lib/access";
 import type { WorkspaceArea } from "@/convex/lib/access";
 import { WorkspaceSwitcher } from "@/components/workspace-switcher";
 import { SidebarUser } from "@/components/sidebar-user";
@@ -617,7 +618,9 @@ export default function WorkspaceLayout({
           <SidebarFooter>
             <SidebarUser
               settingsHref={`${base}/settings`}
-              billingHref={`${base}/billing`}
+              billingHref={
+                BILLING_AREAS.some(access.canView) ? `${base}/billing` : undefined
+              }
               supportHref={`${base}/support`}
               supportUnread={supportUnread ?? 0}
             />

@@ -20,9 +20,11 @@ import {
   isFullAdmin,
   requireScope,
   requireScopedWorkspace,
-  requireOwner,
+  requireArea,
   requireWorkspace,
+  accessOf as roleAccessOf,
 } from "./lib/auth";
+import { allows } from "./lib/access";
 import {
   accountFor,
   allPlans,
@@ -152,14 +154,14 @@ export const access = query({
 export const overview = query({
   args: { workspaceId: v.id("workspaces"), now: v.number() },
   handler: async (ctx, args) => {
-    const principal = await requireWorkspace(ctx, args.workspaceId);
+    const principal = await requireArea(ctx, args.workspaceId, "billing_plan");
     const workspace = await ctx.db.get("workspaces", args.workspaceId);
     if (!workspace) throw new ConvexError("Workspace not found");
 
     const standing = await standingOf(ctx, workspace, args.now);
     const { settings, account, plan, subscription } = standing;
     if (!settings) {
-      return { enabled: false as const, isOwner: principal.role !== "member" };
+      return { enabled: false as const, isOwner: allows(roleAccessOf(principal), "billing_plan", "edit") };
     }
 
     const pending = account?.pendingSubscriptionId
@@ -178,7 +180,7 @@ export const overview = query({
 
     return {
       enabled: true as const,
-      isOwner: principal.role !== "member",
+      isOwner: allows(roleAccessOf(principal), "billing_plan", "edit"),
       isAdmin: isFullAdmin(principal),
       razorpayKeyId: config?.keyId ?? null,
       pricing: pricingOf(settings),
@@ -311,7 +313,7 @@ export const payments = query({
     paginationOpts: paginationOptsValidator,
   },
   handler: async (ctx, args) => {
-    await requireWorkspace(ctx, args.workspaceId);
+    await requireArea(ctx, args.workspaceId, "billing_plan");
     return await ctx.db
       .query("billingPayments")
       .withIndex("by_workspace_createdAt", (q) =>
@@ -334,7 +336,7 @@ export const updateBillingProfile = mutation({
     billingState: v.string(),
   },
   handler: async (ctx, args) => {
-    await requireOwner(ctx, args.workspaceId);
+    await requireArea(ctx, args.workspaceId, "billing_plan", "edit");
     const gstin = args.gstin.trim().toUpperCase();
     if (gstin && !isValidGstin(gstin)) {
       throw new ConvexError("That GSTIN is not 15 characters in the right pattern.");
@@ -636,7 +638,7 @@ export const checkoutContext = internalQuery({
     now: v.number(),
   },
   handler: async (ctx, args) => {
-    await requireOwner(ctx, args.workspaceId);
+    await requireArea(ctx, args.workspaceId, "billing_plan", "edit");
     const workspace = await ctx.db.get("workspaces", args.workspaceId);
     if (!workspace) throw new ConvexError("Workspace not found");
     const standing = await standingOf(ctx, workspace, args.now);
@@ -819,7 +821,7 @@ export const confirmContext = internalQuery({
     razorpaySubscriptionId: v.string(),
   },
   handler: async (ctx, args) => {
-    await requireOwner(ctx, args.workspaceId);
+    await requireArea(ctx, args.workspaceId, "billing_plan", "edit");
     const row = await ctx.db
       .query("billingSubscriptions")
       .withIndex("by_razorpay_id", (q) =>
@@ -835,7 +837,7 @@ export const confirmContext = internalQuery({
 export const cancelContext = internalQuery({
   args: { workspaceId: v.id("workspaces") },
   handler: async (ctx, args) => {
-    const principal = await requireOwner(ctx, args.workspaceId);
+    const principal = await requireArea(ctx, args.workspaceId, "billing_plan", "edit");
     if (principal.role === "admin" && !hasScope(principal, "subscriptions", "modify")) {
       throw new ConvexError("Your role can only view subscriptions.");
     }
@@ -855,7 +857,7 @@ export const cancelContext = internalQuery({
 export const refreshContext = internalQuery({
   args: { workspaceId: v.id("workspaces") },
   handler: async (ctx, args) => {
-    await requireOwner(ctx, args.workspaceId);
+    await requireArea(ctx, args.workspaceId, "billing_plan", "edit");
     const account = await accountFor(ctx, args.workspaceId);
     const ids: string[] = [];
     for (const id of [

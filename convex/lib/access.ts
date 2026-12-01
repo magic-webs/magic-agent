@@ -30,7 +30,14 @@ export const AREAS: WorkspaceArea[] = [
   "social",
   "notifications",
   "integrations",
+  "billing_plan",
+  "billing_wallet",
+  "billing_usage",
 ];
+
+export const BILLING_AREAS: WorkspaceArea[] = ["billing_plan", "billing_wallet", "billing_usage"];
+
+const isBilling = (area: WorkspaceArea) => BILLING_AREAS.includes(area);
 
 export type Access = {
   /** No role: everything a human agent's login has always opened. */
@@ -69,7 +76,10 @@ export const STARTER_ROLES: Array<
     name: "Manager",
     description: "Sees every chat and can change everything but billing and logins.",
     chats: "all",
-    areas: AREAS.map((area) => ({ area, level: "edit" as const })),
+    areas: AREAS.map((area) => ({
+      area,
+      level: isBilling(area) ? ("view" as const) : ("edit" as const),
+    })),
     canAssignOthers: true,
     canDeleteChats: true,
     canExport: true,
@@ -93,8 +103,20 @@ export const STARTER_ROLES: Array<
   },
 ];
 
+/** A human agent without a role: everything, with billing to look at only. */
+const MEMBER_DEFAULT: Access = {
+  ...FULL_ACCESS,
+  areas: {
+    ...FULL_ACCESS.areas,
+    billing_plan: "view",
+    billing_wallet: "view",
+    billing_usage: "view",
+  },
+};
+
 export function accessFromRole(role: Doc<"workspaceRoles">): Access {
   const areas = everyArea("none");
+  for (const area of BILLING_AREAS) areas[area] = "view";
   for (const row of role.areas) areas[row.area] = row.level;
   return {
     full: false,
@@ -113,9 +135,9 @@ export async function accessOfMember(
   ctx: QueryCtx | MutationCtx,
   member: Doc<"teamMembers">
 ): Promise<Access> {
-  if (!member.accessRoleId) return FULL_ACCESS;
+  if (!member.accessRoleId) return MEMBER_DEFAULT;
   const role = await ctx.db.get("workspaceRoles", member.accessRoleId);
-  if (!role || role.workspaceId !== member.workspaceId) return FULL_ACCESS;
+  if (!role || role.workspaceId !== member.workspaceId) return MEMBER_DEFAULT;
   return accessFromRole(role);
 }
 

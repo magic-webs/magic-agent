@@ -11,6 +11,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { messageCategory } from "./schema";
 import {
   covers,
+  requireAdmin,
   requireModify,
   requireScope,
   requireScopedWorkspace,
@@ -467,7 +468,7 @@ export const ledger = query({
     paginationOpts: paginationOptsValidator,
   },
   handler: async (ctx, args) => {
-    await requireWorkspace(ctx, args.workspaceId);
+    await requireAdmin(ctx);
     const category = args.category;
 
     // An AI charge shown inside the WhatsApp message that carried it is not

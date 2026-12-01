@@ -94,7 +94,7 @@ function useStamp() {
  */
 export function BillingPanel({ days }: { days: number }) {
   const workspace = useWorkspace();
-  const { can, canModify } = useSession();
+  const { can, canModify, isAdmin } = useSession();
   const managesBilling = can("billing");
   const now = useHourBucket();
   const data = useBillingSummary(workspace._id, days);
@@ -312,7 +312,7 @@ export function BillingPanel({ days }: { days: number }) {
         </CardContent>
       </Card>
 
-      <Ledger currency={data.currency} locale={data.locale} />
+      {isAdmin ? <Ledger currency={data.currency} locale={data.locale} /> : null}
     </div>
   );
 }

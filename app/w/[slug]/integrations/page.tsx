@@ -217,7 +217,7 @@ const OTHER_TOOLS: OtherTool[] = [
     icon: (props) => <HugeiconsIcon icon={AsteriskIcon} strokeWidth={2} {...props} />,
     tile: "bg-orange-50 text-[#ff4f00] dark:bg-orange-500/10",
     hosts: ["hooks.zapier.com"],
-    action: { label: "Open webhook settings", path: "/settings" },
+    action: { label: "Open record books", path: "/records" },
   },
   {
     id: "webhooks",
@@ -226,7 +226,7 @@ const OTHER_TOOLS: OtherTool[] = [
     icon: (props) => <HugeiconsIcon icon={WebhookIcon} strokeWidth={2} {...props} />,
     tile: "bg-violet-50 text-violet-600 dark:bg-violet-500/10 dark:text-violet-300",
     hosts: [],
-    action: { label: "Open webhook settings", path: "/settings" },
+    action: { label: "Open record books", path: "/records" },
   },
   {
     id: "notion",

@@ -2,8 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { useAction, useMutation } from "convex/react";
-import { useCachedQuery } from "@/lib/use-cached-query";
+import { useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import {
   DEFAULT_MESSAGES_PER_SESSION,
@@ -14,6 +13,7 @@ import {
 } from "@/convex/lib/shared";
 import { SelectField } from "@/components/select-field";
 import { useWorkspace } from "@/components/workspace-provider";
+import { useAccess } from "@/components/use-access";
 import { WorkspaceAccessCard } from "@/components/workspace-access";
 import { TwoFactorCard } from "@/components/two-factor-card";
 import { PasskeysCard } from "@/components/passkeys-card";
@@ -24,7 +24,6 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { Spinner } from "@/components/ui/spinner";
-import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Card,
@@ -33,14 +32,6 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -61,8 +52,6 @@ import {
   Delete02Icon,
   FloppyDiskIcon,
   Moon02Icon,
-  RefreshIcon,
-  SentIcon,
   Sun03Icon,
 } from "@hugeicons/core-free-icons";
 
@@ -121,18 +110,11 @@ function AppearanceCard() {
 export default function WorkspaceSettingsPage() {
   const workspace = useWorkspace();
   const updateWorkspace = useMutation(api.workspaces.update);
-  const rotateSecret = useMutation(api.workspaces.rotateWebhookSecret);
-  const sendTest = useAction(api.webhooks.sendTest);
-  const events = useCachedQuery(api.webhooks.listByWorkspace, {
-    workspaceId: workspace._id,
-    limit: 20,
-  });
+  const { isOwner } = useAccess();
 
   const [saving, setSaving] = useState(false);
-  const [testing, setTesting] = useState(false);
   const [form, setForm] = useState({
     theme: workspace.theme ?? "",
-    webhookUrl: workspace.webhookUrl ?? "",
     maxMessages: (
       workspace.maxMessagesPerConversation ?? DEFAULT_MESSAGES_PER_SESSION
     ).toString(),
@@ -148,7 +130,6 @@ export default function WorkspaceSettingsPage() {
     setFormFor(workspace._id);
     setForm({
       theme: workspace.theme ?? "",
-      webhookUrl: workspace.webhookUrl ?? "",
       maxMessages: (
       workspace.maxMessagesPerConversation ?? DEFAULT_MESSAGES_PER_SESSION
     ).toString(),
@@ -172,7 +153,6 @@ export default function WorkspaceSettingsPage() {
         // undefined arg is dropped before it reaches the mutation, so the
         // stored theme would never clear.
         theme: form.theme,
-        webhookUrl: form.webhookUrl,
         maxMessagesPerConversation: Number(
           form.maxMessages.trim() || DEFAULT_MESSAGES_PER_SESSION
         ),
@@ -214,11 +194,14 @@ export default function WorkspaceSettingsPage() {
         <Tabs defaultValue="access" className="gap-4">
           <TabsList>
             <TabsTrigger value="access">Access</TabsTrigger>
-            <TabsTrigger value="conversations">Conversations</TabsTrigger>
-            <TabsTrigger value="webhook">Webhook</TabsTrigger>
-            <TabsTrigger value="assistant">Assistant</TabsTrigger>
+            {isOwner ? (
+              <>
+                <TabsTrigger value="conversations">Conversations</TabsTrigger>
+                <TabsTrigger value="assistant">Assistant</TabsTrigger>
+              </>
+            ) : null}
             <TabsTrigger value="theme">Theme</TabsTrigger>
-            <TabsTrigger value="danger">Danger zone</TabsTrigger>
+            {isOwner ? <TabsTrigger value="danger">Danger zone</TabsTrigger> : null}
           </TabsList>
 
           <TabsContent value="access" className="flex flex-col gap-4">
@@ -347,129 +330,6 @@ export default function WorkspaceSettingsPage() {
             </Card>
           </TabsContent>
 
-          <TabsContent value="webhook">
-            <Card>
-              <CardHeader>
-                <CardTitle>Outbound webhook</CardTitle>
-                <CardDescription>
-                  Captured orders and escalations are POSTed here as JSON, signed with{" "}
-                  <span className="font-mono">X-Magic-Signature: sha256=…</span> (HMAC
-                  of the raw body using the workspace secret).
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="flex flex-col gap-4">
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="s-webhook">Endpoint URL</Label>
-                  <Input
-                    id="s-webhook"
-                    className="font-mono"
-                    value={form.webhookUrl}
-                    placeholder="Webhook URL"
-                    onChange={(event) => set("webhookUrl", event.target.value)}
-                  />
-                </div>
-
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    variant="outline"
-                    size="lg"
-                    disabled={testing || !workspace.webhookUrl}
-                    onClick={async () => {
-                      setTesting(true);
-                      try {
-                        const result = await sendTest({
-                          workspaceId: workspace._id,
-                        });
-                        toast.add({
-                          title: result.success
-                            ? `Delivered — HTTP ${result.responseStatus}`
-                            : "Delivery failed",
-                          description: result.error ?? result.reason,
-                          type: result.success ? "success" : "error",
-                        });
-                      } finally {
-                        setTesting(false);
-                      }
-                    }}
-                  >
-                    {testing ? <Spinner /> : <HugeiconsIcon icon={SentIcon} strokeWidth={2} />} Send test event
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="lg"
-                    onClick={async () => {
-                      await rotateSecret({ workspaceId: workspace._id });
-                      toast.add({
-                        title: "Signing secret rotated",
-                        description:
-                          "Update the shared secret on your receiver or signature checks will fail.",
-                        type: "warning",
-                      });
-                    }}
-                  >
-                    <HugeiconsIcon icon={RefreshIcon} strokeWidth={2} /> Rotate signing secret
-                  </Button>
-                </div>
-
-                <Separator />
-
-                <div>
-                  <h3 className="mb-2 text-sm font-medium">Recent deliveries</h3>
-                  {events === undefined ? (
-                    <Spinner />
-                  ) : events.length === 0 ? (
-                    <p className="text-sm text-muted-foreground">
-                      Nothing sent yet.
-                    </p>
-                  ) : (
-                    <div className="overflow-x-auto rounded-md border border-border">
-                      <Table>
-                        <TableHeader>
-                          <TableRow>
-                            <TableHead>Event</TableHead>
-                            <TableHead>Result</TableHead>
-                            <TableHead>When</TableHead>
-                            <TableHead>Detail</TableHead>
-                          </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                          {events.map((event) => (
-                            <TableRow key={event._id}>
-                              <TableCell className="font-mono">
-                                {event.event}
-                              </TableCell>
-                              <TableCell>
-                                <Badge
-                                  variant={
-                                    event.status === "sent"
-                                      ? "default"
-                                      : event.status === "skipped"
-                                        ? "secondary"
-                                        : "destructive"
-                                  }
-                                >
-                                  {event.status}
-                                  {event.responseStatus
-                                    ? ` ${event.responseStatus}`
-                                    : ""}
-                                </Badge>
-                              </TableCell>
-                              <TableCell className="text-xs text-muted-foreground">
-                                {new Date(event.createdAt).toLocaleString()}
-                              </TableCell>
-                              <TableCell className="max-w-xs truncate text-xs text-muted-foreground">
-                                {event.error ?? "—"}
-                              </TableCell>
-                            </TableRow>
-                          ))}
-                        </TableBody>
-                      </Table>
-                    </div>
-                  )}
-                </div>
-              </CardContent>
-            </Card>
-          </TabsContent>
           <TabsContent value="assistant">
             <McpConnectorCard
               workspaceId={workspace._id}

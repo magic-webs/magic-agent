@@ -110,10 +110,7 @@ export const myWorkspaces = query({
       return out;
     };
 
-    // The platform team, by what their role reaches. A full administrator
-    // works from the console rather than one workspace at a time.
     if (principal.role === "admin") {
-      if (principal.scopes === null) return [];
       const rows = principal.workspaceIds
         ? await Promise.all(principal.workspaceIds.map((id) => ctx.db.get("workspaces", id)))
         : await ctx.db.query("workspaces").collect();

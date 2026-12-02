@@ -63,6 +63,13 @@ crons.interval(
    notice an approval, and the sweep reads nothing when nothing is waiting. */
 /* A message Meta never sent pricing for keeps its estimate after a day. */
 crons.interval(
+  "renew wallet plans",
+  { hours: 1 },
+  internal.walletPlans.sweep,
+  {}
+);
+
+crons.interval(
   "settle stale message charges",
   { hours: 1 },
   internal.billing.settleStale,

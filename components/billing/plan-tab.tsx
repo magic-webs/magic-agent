@@ -78,6 +78,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { toast } from "@/components/ui/toast";
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
 import {
@@ -112,6 +113,13 @@ const PAGE = 20;
 const LIVE = new Set(LIVE_STATUSES);
 /** Still being charged, or being retried — what the company pays, and can cancel. */
 const CHARGING = new Set([...LIVE_STATUSES, "pending", "halted"]);
+
+const WALLET_STATUS: Record<string, string> = {
+  authenticated: "Wallet",
+  active: "Wallet",
+  pending: "Wallet · waiting for a top-up",
+  halted: "Wallet · stopped, balance too low",
+};
 
 const agents = (count: number) =>
   `${count} ${count === 1 ? "agent" : "agents"}`;
@@ -310,6 +318,10 @@ function StatusCard({ data, now }: { data: Enabled; now: number }) {
     ? data.plans.find((row) => row._id === pending.planId)
     : null;
   const dates = keyDates(data);
+  const lowForRenewal =
+    charging?.source === "wallet" &&
+    !charging.cancelAtCycleEnd &&
+    data.walletMicros < charging.subtotalMicros;
 
   const monthly = charging
     ? {
@@ -383,9 +395,11 @@ function StatusCard({ data, now }: { data: Enabled; now: number }) {
         {!manual && monthly ? (
           <div className="flex flex-col gap-1.5">
             <p className="text-xs tracking-wide text-muted-foreground uppercase">
-              {charging
-                ? "What you pay each month"
-                : "What this plan costs each month"}
+              {charging?.source === "wallet"
+                ? "Taken from your wallet each month"
+                : charging
+                  ? "What you pay each month"
+                  : "What this plan costs each month"}
             </p>
             <p className="flex flex-wrap items-baseline gap-x-1.5">
               <span className="font-heading text-4xl leading-none font-semibold tracking-tight tabular-nums">
@@ -423,6 +437,19 @@ function StatusCard({ data, now }: { data: Enabled; now: number }) {
                 : undefined
             }
           />
+        ) : null}
+
+        {lowForRenewal && charging ? (
+          <Alert>
+            <HugeiconsIcon icon={Alert02Icon} strokeWidth={2} />
+            <AlertTitle>The wallet won&apos;t cover the next renewal</AlertTitle>
+            <AlertDescription>
+              It holds {money(data.walletMicros)}, and the plan takes{" "}
+              {money(charging.subtotalMicros)}
+              {periodEnd ? ` on ${formatDay(periodEnd)}` : ""}. Top up on the
+              Wallet tab, or turn on auto-recharge to have it topped up then.
+            </AlertDescription>
+          </Alert>
         ) : null}
 
         {pending ? (
@@ -465,10 +492,13 @@ function StatusCard({ data, now }: { data: Enabled; now: number }) {
             {charging ? (
               <div className="flex flex-col gap-0.5">
                 <dt className="text-xs tracking-wide text-muted-foreground uppercase">
-                  Autopay
+                  {charging.source === "wallet" ? "Pays from" : "Autopay"}
                 </dt>
                 <dd className="text-sm font-medium">
-                  {subscriptionLabel(charging.status)}
+                  {charging.source === "wallet"
+                    ? (WALLET_STATUS[charging.status] ??
+                      subscriptionLabel(charging.status))
+                    : subscriptionLabel(charging.status)}
                   {charging.cancelAtCycleEnd ? (
                     <span className="font-normal text-muted-foreground">
                       {" "}
@@ -688,9 +718,13 @@ function PlanPicker({ data }: { data: Enabled }) {
   const workspace = useWorkspace();
   const startSubscription = useAction(api.razorpay.startSubscription);
   const confirmSubscription = useAction(api.razorpay.confirmSubscription);
+  const startWalletPlan = useMutation(api.walletPlans.start);
   const { plans, plan: current, subscription, account, used } = data;
   const live =
     subscription && LIVE.has(subscription.status) ? subscription : null;
+  const [payWith, setPayWith] = useState<"wallet" | "razorpay">(
+    live?.source ?? (data.walletMicros > 0 ? "wallet" : "razorpay")
+  );
 
   // Enough extras to keep everything that is live now, and never fewer than
   // the account already pays for — a smaller plan should not strand anyone.
@@ -772,6 +806,7 @@ function PlanPicker({ data }: { data: Enabled }) {
 
   const same =
     live !== null &&
+    live.source === payWith &&
     live.planId === chosen._id &&
     (perAgent
       ? (live.agents?.ai ?? 0) === counts.ai &&
@@ -788,11 +823,33 @@ function PlanPicker({ data }: { data: Enabled }) {
   // Where the new subscription starts charging, worked out by the server
   // with the rule the checkout is created with.
   const startsLater = data.nextStartAt;
-  const payable = data.razorpayKeyId !== null;
+  const fromWallet = payWith === "wallet";
+  const walletShort = data.walletMicros < summary.subtotalMicros;
+  const payable = fromWallet
+    ? !walletShort || startsLater !== null
+    : data.razorpayKeyId !== null;
 
   const subscribe = async () => {
     setBusy(true);
     try {
+      if (fromWallet) {
+        const { startAt } = await startWalletPlan({
+          workspaceId: workspace._id,
+          planId: chosen._id,
+          extraAgents: perAgent ? 0 : extras,
+          agents: perAgent ? counts : undefined,
+        });
+        toast.add({
+          title: live
+            ? `Switched to the ${chosen.name} plan`
+            : `You're on the ${chosen.name} plan`,
+          description: startAt
+            ? `Its limits apply now. ${money(summary.subtotalMicros)} comes out of the wallet on ${formatDay(startAt)}, and each month after.`
+            : `Its limits apply now. ${money(summary.subtotalMicros)} came out of the wallet, and it renews from the wallet each month.`,
+          type: "success",
+        });
+        return;
+      }
       const options = await startSubscription({
         workspaceId: workspace._id,
         planId: chosen._id,
@@ -1051,6 +1108,25 @@ function PlanPicker({ data }: { data: Enabled }) {
               </div>
             </dl>
 
+            <div className="flex flex-col gap-1.5">
+              <p className="text-xs tracking-wide text-muted-foreground uppercase">
+                Pay with
+              </p>
+              <ToggleGroup
+                value={[payWith]}
+                onValueChange={(value) => {
+                  const next = value[0] as typeof payWith | undefined;
+                  if (next) setPayWith(next);
+                }}
+                variant="outline"
+                size="sm"
+                disabled={busy}
+              >
+                <ToggleGroupItem value="wallet">Wallet</ToggleGroupItem>
+                <ToggleGroupItem value="razorpay">Card or UPI autopay</ToggleGroupItem>
+              </ToggleGroup>
+            </div>
+
             <Button
               size="lg"
               disabled={busy || unchanged || empty || !payable}
@@ -1066,7 +1142,24 @@ function PlanPicker({ data }: { data: Enabled }) {
                   {chosen.name} needs at least one AI agent: the front desk.
                 </p>
               ) : null}
-              {!payable ? (
+              {fromWallet ? (
+                <>
+                  <p>
+                    {money(summary.subtotalMicros)} comes out of the wallet
+                    {startsLater ? ` on ${formatDay(startsLater)}` : " now"} and
+                    every month after, renewing on its own.
+                    {taxed ? " GST is charged when you top up, not again here." : ""}
+                  </p>
+                  <p className={cn(walletShort && "text-destructive")}>
+                    The wallet holds {money(data.walletMicros)}.
+                    {walletShort
+                      ? startsLater
+                        ? " Top up before then, or auto-recharge tops it up when the plan renews."
+                        : " Top up on the Wallet tab first."
+                      : ""}
+                  </p>
+                </>
+              ) : !payable ? (
                 <p className="text-destructive">
                   Payments aren&apos;t set up on the platform yet, so a plan
                   can&apos;t be bought here. Get in touch and we&apos;ll sort it
@@ -1075,7 +1168,8 @@ function PlanPicker({ data }: { data: Enabled }) {
               ) : startsLater ? (
                 <p>You won&apos;t be charged until {formatDay(startsLater)}.</p>
               ) : null}
-              {data.pricing.currency === "INR" &&
+              {!fromWallet &&
+              data.pricing.currency === "INR" &&
               summary.totalMicros > APPROVAL_LIMIT_MICROS ? (
                 <p>
                   At over {money(APPROVAL_LIMIT_MICROS)} a month, card and UPI
@@ -1472,6 +1566,7 @@ function PaymentHistory({ profile }: { profile: Profile }) {
                         </TableCell>
                         <TableCell className="hidden text-xs whitespace-nowrap text-muted-foreground md:table-cell">
                           {PURPOSE_LABEL[row.purpose]}
+                          {row.method === "wallet" ? " · from wallet" : ""}
                         </TableCell>
                         <TableCell className="hidden text-right whitespace-nowrap tabular-nums md:table-cell">
                           {money(row.subtotalMicros)}

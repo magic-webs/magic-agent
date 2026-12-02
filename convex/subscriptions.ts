@@ -11,9 +11,10 @@ import { paginationOptsValidator } from "convex/server";
 import {
   internalQuery,
   query,
+  type QueryCtx,
 } from "./_generated/server";
 import { internalMutation, mutation } from "./functions";
-import type { Doc } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import {
   covers,
   hasScope,
@@ -67,6 +68,7 @@ function subscriptionView(row: Doc<"billingSubscriptions"> | null) {
   if (!row) return null;
   return {
     _id: row._id,
+    source: row.source ?? ("razorpay" as const),
     status: row.status,
     planId: row.planId,
     extraAgents: row.extraAgents,
@@ -169,6 +171,7 @@ export const overview = query({
       : null;
     const plans = await allPlans(ctx);
     const config = razorpayConfig();
+    const wallet = await walletFor(ctx, args.workspaceId);
 
     const pricing = {
       discountPercent: account?.discountPercent,
@@ -212,6 +215,7 @@ export const overview = query({
       },
       accountPricing: pricing,
       subscription: subscriptionView(subscription),
+      walletMicros: wallet?.balanceMicros ?? 0,
       pending:
         pending && pending.status === "created"
           ? subscriptionView(pending)
@@ -497,7 +501,7 @@ export const adminUpdateAccount = mutation({
       }
       if (charging) {
         throw new ConvexError(
-          "Razorpay is still charging this account. Cancel its subscription before changing its currency."
+          "This account is still paying for a plan. Cancel its subscription before changing its currency."
         );
       }
       const wallet = await walletFor(ctx, args.workspaceId);
@@ -553,14 +557,14 @@ export const adminUpdateAccount = mutation({
     if (args.mode !== undefined && charging) {
       throw new ConvexError(
         args.mode === "manual"
-          ? "Razorpay is still charging this account. Cancel its subscription before billing it by arrangement."
-          : "Razorpay is still charging this account, so it is not on a trial. Cancel its subscription first."
+          ? "This account is still paying for a plan. Cancel its subscription before billing it by arrangement."
+          : "This account is still paying for a plan, so it is not on a trial. Cancel its subscription first."
       );
     }
     if (args.mode !== undefined) {
       patch.mode = args.mode;
     } else if (charging) {
-      patch.mode = "razorpay";
+      patch.mode = live.source ?? "razorpay";
     }
     if (args.trialEndsAt !== undefined) patch.trialEndsAt = args.trialEndsAt;
     if (args.manualPaidThrough !== undefined) {
@@ -620,6 +624,109 @@ export const adminUpdateAccount = mutation({
 // For convex/razorpay.ts
 // ---------------------------------------------------------------------------
 
+export async function checkoutTerms(
+  ctx: QueryCtx,
+  args: {
+    workspaceId: Id<"workspaces">;
+    planId: Id<"billingPlans">;
+    extraAgents: number;
+    agents?: AgentCounts;
+    now: number;
+    source: "razorpay" | "wallet";
+  }
+) {
+  await requireArea(ctx, args.workspaceId, "billing_plan", "edit");
+  const workspace = await ctx.db.get("workspaces", args.workspaceId);
+  if (!workspace) throw new ConvexError("Workspace not found");
+  const standing = await standingOf(ctx, workspace, args.now);
+  const { settings, account, subscription } = standing;
+  if (!settings) throw new ConvexError("Billing is not switched on yet.");
+
+  // A hidden plan is still sold to whoever is on it — by choice, or as the
+  // plan their trial runs on.
+  const plan = await ctx.db.get("billingPlans", args.planId);
+  if (
+    !plan ||
+    (plan.status !== "active" && plan._id !== standing.plan?._id)
+  ) {
+    throw new ConvexError("That plan is not available.");
+  }
+  if (planCurrency(plan) !== settings.currency) {
+    throw new ConvexError(
+      `That plan is priced in ${planCurrency(plan)}, and your account is billed in ${settings.currency}.`
+    );
+  }
+  if (
+    !Number.isInteger(args.extraAgents) ||
+    args.extraAgents < 0 ||
+    args.extraAgents > MAX_EXTRA_AGENTS
+  ) {
+    throw new ConvexError(
+      `Extra agents must be a whole number from 0 to ${MAX_EXTRA_AGENTS}.`
+    );
+  }
+
+  const agents = isPerAgent(plan)
+    ? checkedAgents(args.agents ?? { ai: 0, human: 0 })
+    : null;
+  if (agents && agents.ai < 1) {
+    throw new ConvexError(
+      `The ${plan.name} plan needs at least one AI agent: the front desk.`
+    );
+  }
+  const extraAgents = agents ? 0 : args.extraAgents;
+
+  const live =
+    subscription && LIVE.has(subscription.status) ? subscription : null;
+  if (
+    live &&
+    !live.cancelAtCycleEnd &&
+    (live.source ?? "razorpay") === args.source &&
+    live.planId === plan._id &&
+    live.extraAgents === extraAgents &&
+    sameAgents(live.agents, agents)
+  ) {
+    throw new ConvexError("That is the plan you are already on.");
+  }
+
+  const priced = quote({
+    plan,
+    extraAgents,
+    agents,
+    settings,
+    account,
+  });
+  if (toPaise(priced.totalMicros) < 100) {
+    throw new ConvexError(
+      `A subscription must come to at least ${formatMoney(MICROS, settings.currency, PLATFORM_LOCALE)} a month.`
+    );
+  }
+
+  const startAt = nextStartAt({
+    live,
+    access: standing.access,
+    now: args.now,
+  });
+
+  const pending = account?.pendingSubscriptionId
+    ? await ctx.db.get("billingSubscriptions", account.pendingSubscriptionId)
+    : null;
+
+  return {
+    workspace,
+    settings,
+    account,
+    plan,
+    agents,
+    extraAgents,
+    quote: priced,
+    startAt,
+    live,
+    current: subscription,
+    pending: pending && pending.status === "created" ? pending : null,
+  };
+}
+
 /**
  * Everything a checkout needs, once the caller is known to be the company:
  * the plan, the price, and when the new subscription should start charging.
@@ -638,104 +745,28 @@ export const checkoutContext = internalQuery({
     now: v.number(),
   },
   handler: async (ctx, args) => {
-    await requireArea(ctx, args.workspaceId, "billing_plan", "edit");
-    const workspace = await ctx.db.get("workspaces", args.workspaceId);
-    if (!workspace) throw new ConvexError("Workspace not found");
-    const standing = await standingOf(ctx, workspace, args.now);
-    const { settings, account, subscription } = standing;
-    if (!settings) throw new ConvexError("Billing is not switched on yet.");
-
-    // A hidden plan is still sold to whoever is on it — by choice, or as the
-    // plan their trial runs on.
-    const plan = await ctx.db.get("billingPlans", args.planId);
-    if (
-      !plan ||
-      (plan.status !== "active" && plan._id !== standing.plan?._id)
-    ) {
-      throw new ConvexError("That plan is not available.");
-    }
-    if (planCurrency(plan) !== settings.currency) {
-      throw new ConvexError(
-        `That plan is priced in ${planCurrency(plan)}, and your account is billed in ${settings.currency}.`
-      );
-    }
-    if (
-      !Number.isInteger(args.extraAgents) ||
-      args.extraAgents < 0 ||
-      args.extraAgents > MAX_EXTRA_AGENTS
-    ) {
-      throw new ConvexError(
-        `Extra agents must be a whole number from 0 to ${MAX_EXTRA_AGENTS}.`
-      );
-    }
-
-    const agents = isPerAgent(plan)
-      ? checkedAgents(args.agents ?? { ai: 0, human: 0 })
-      : null;
-    if (agents && agents.ai < 1) {
-      throw new ConvexError(
-        `The ${plan.name} plan needs at least one AI agent: the front desk.`
-      );
-    }
-    const extraAgents = agents ? 0 : args.extraAgents;
-
-    const live =
-      subscription && LIVE.has(subscription.status) ? subscription : null;
-    if (
-      live &&
-      !live.cancelAtCycleEnd &&
-      live.planId === plan._id &&
-      live.extraAgents === extraAgents &&
-      sameAgents(live.agents, agents)
-    ) {
-      throw new ConvexError("That is the plan you are already on.");
-    }
-
-    const priced = quote({
-      plan,
-      extraAgents,
-      agents,
-      settings,
-      account,
-    });
-    if (toPaise(priced.totalMicros) < 100) {
-      throw new ConvexError(
-        `A subscription must come to at least ${formatMoney(MICROS, settings.currency, PLATFORM_LOCALE)} a month.`
-      );
-    }
-
-    const startAt = nextStartAt({
-      live,
-      access: standing.access,
-      now: args.now,
-    });
+    const terms = await checkoutTerms(ctx, { ...args, source: "razorpay" });
+    const { plan, agents, extraAgents, settings, workspace, account } = terms;
 
     const counts = agents ? `${agents.ai}a${agents.human}h` : String(extraAgents);
-    const razorpayPlanKey = `${plan.code}:${counts}:${toPaise(priced.totalMicros)}:${settings.currency}`;
+    const razorpayPlanKey = `${plan.code}:${counts}:${toPaise(terms.quote.totalMicros)}:${settings.currency}`;
     const cached = await ctx.db
       .query("razorpayPlans")
       .withIndex("by_key", (q) => q.eq("key", razorpayPlanKey))
       .unique();
 
-    const pending = account?.pendingSubscriptionId
-      ? await ctx.db.get("billingSubscriptions", account.pendingSubscriptionId)
-      : null;
-
     return {
       workspaceName: workspace.name,
       plan: { _id: plan._id, code: plan.code, name: plan.name },
       agents,
-      quote: priced,
+      quote: terms.quote,
       currency: settings.currency,
-      startAt,
-      replacesId: live?._id ?? null,
+      startAt: terms.startAt,
+      replacesId: terms.live?._id ?? null,
       razorpayPlanKey,
       razorpayPlanId: cached?.razorpayPlanId ?? null,
       // An unfinished checkout from before, to be withdrawn at Razorpay.
-      abandonedRazorpayId:
-        pending && pending.status === "created"
-          ? pending.razorpaySubscriptionId
-          : null,
+      abandonedRazorpayId: terms.pending?.razorpaySubscriptionId ?? null,
       prefill: (({ name, email, phone }) => ({ name, email, contact: phone }))(
         billingContact(account, workspace)
       ),
@@ -798,6 +829,7 @@ export const recordCreated = internalMutation({
 
     const subscriptionId = await ctx.db.insert("billingSubscriptions", {
       ...args,
+      source: "razorpay",
       status: "created",
       createdAt: now,
       updatedAt: now,
@@ -846,7 +878,8 @@ export const cancelContext = internalQuery({
     if (!live) return null;
     return {
       subscriptionId: live._id,
-      razorpaySubscriptionId: live.razorpaySubscriptionId,
+      source: live.source ?? ("razorpay" as const),
+      razorpaySubscriptionId: live.razorpaySubscriptionId ?? null,
       status: live.status,
       charged: (live.paidCount ?? 0) > 0,
     };
@@ -866,7 +899,7 @@ export const refreshContext = internalQuery({
     ]) {
       if (!id) continue;
       const row = await ctx.db.get("billingSubscriptions", id);
-      if (row) ids.push(row.razorpaySubscriptionId);
+      if (row?.razorpaySubscriptionId) ids.push(row.razorpaySubscriptionId);
     }
     return ids;
   },

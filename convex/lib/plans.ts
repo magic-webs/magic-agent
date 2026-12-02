@@ -766,6 +766,18 @@ export function nextStartAt(args: {
     : null;
 }
 
+export function addMonth(at: number): number {
+  const date = new Date(at);
+  const day = date.getUTCDate();
+  date.setUTCDate(1);
+  date.setUTCMonth(date.getUTCMonth() + 1);
+  const last = new Date(
+    Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)
+  ).getUTCDate();
+  date.setUTCDate(Math.min(day, last));
+  return date.getTime();
+}
+
 /** When the trial of a workspace with no account of its own ends. */
 export function defaultTrialEnd(
   settings: { trialDays: number; launchedAt: number },
@@ -780,11 +792,12 @@ export function defaultTrialEnd(
 export function accessOf(args: {
   settings: { trialDays: number; graceDays: number; launchedAt: number } | null;
   account: {
-    mode: "trial" | "razorpay" | "manual";
+    mode: "trial" | "razorpay" | "wallet" | "manual";
     trialEndsAt?: number;
     manualPaidThrough?: number;
   } | null;
   subscription: {
+    source?: "razorpay" | "wallet";
     status: string;
     currentEnd?: number;
     chargeAt?: number;
@@ -843,17 +856,25 @@ export function accessOf(args: {
       case "pending":
       case "halted": {
         const lockAt = (paidThrough ?? now) + grace;
+        const wallet = subscription.source === "wallet";
         if (now < lockAt) {
           return {
             state: "grace",
             until: lockAt,
-            reason:
-              subscription.status === "pending"
+            reason: wallet
+              ? "The wallet doesn't cover this month's plan. Top up to renew it."
+              : subscription.status === "pending"
                 ? "Your last payment did not go through, and Razorpay is retrying it."
                 : "Your payment failed and the subscription has stopped.",
           };
         }
-        return { state: "locked", until: null, reason: "Your payment failed." };
+        return {
+          state: "locked",
+          until: null,
+          reason: wallet
+            ? "The wallet didn't cover your plan. Top up to start it again."
+            : "Your payment failed.",
+        };
       }
       case "cancelled":
       case "completed":

@@ -110,6 +110,7 @@ const FILTERS: Array<{ value: Filter; label: string }> = [
 const MODE_LABEL: Record<AccountRow["mode"], string> = {
   trial: "Trial",
   razorpay: "Razorpay",
+  wallet: "Wallet",
   manual: "By arrangement",
 };
 

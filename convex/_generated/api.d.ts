@@ -217,6 +217,7 @@ import type * as voice from "../voice.js";
 import type * as voiceDb from "../voiceDb.js";
 import type * as voiceWidget from "../voiceWidget.js";
 import type * as wallet from "../wallet.js";
+import type * as walletPlans from "../walletPlans.js";
 import type * as webhooks from "../webhooks.js";
 import type * as websites from "../websites.js";
 import type * as welcomeMenu from "../welcomeMenu.js";
@@ -442,6 +443,7 @@ declare const fullApi: ApiFromModules<{
   voiceDb: typeof voiceDb;
   voiceWidget: typeof voiceWidget;
   wallet: typeof wallet;
+  walletPlans: typeof walletPlans;
   webhooks: typeof webhooks;
   websites: typeof websites;
   welcomeMenu: typeof welcomeMenu;

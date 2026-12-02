@@ -21,6 +21,7 @@ import { formatMoney } from "./lib/billing";
 import { nextInvoiceNumber } from "./lib/invoices";
 import { PLATFORM_LOCALE, fromPaise, planLine, roundToPaise } from "./lib/plans";
 import { creditWallet } from "./lib/wallet";
+import { endSubscription } from "./walletPlans";
 
 export const subscriptionEntity = v.object({
   razorpaySubscriptionId: v.string(),
@@ -58,8 +59,6 @@ type TokenEntity = typeof tokenEntity.type;
 
 /** Statuses a subscription is being charged in. */
 const LIVE = new Set(["authenticated", "active"]);
-/** Statuses it never leaves. */
-const ENDED = new Set(["cancelled", "completed", "expired"]);
 /** Kept long enough to refuse Razorpay's retries, which stop after a day. */
 const EVENT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -120,11 +119,7 @@ async function applySubscription(
       // The one it replaces stops now. Its period is already paid for, and
       // the replacement starts charging where that period ends, so nothing
       // is charged twice and nothing is refunded.
-      if (current && !ENDED.has(current.status)) {
-        await ctx.scheduler.runAfter(0, internal.razorpay.cancelRemote, {
-          razorpaySubscriptionId: current.razorpaySubscriptionId,
-        });
-      }
+      if (current) await endSubscription(ctx, current);
     }
   }
 

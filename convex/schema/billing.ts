@@ -134,6 +134,7 @@ export const billingTables = {
     mode: v.union(
       v.literal("trial"),
       v.literal("razorpay"),
+      v.literal("wallet"),
       v.literal("manual")
     ),
     trialEndsAt: v.optional(v.number()),
@@ -177,8 +178,9 @@ export const billingTables = {
 
   billingSubscriptions: defineTable({
     workspaceId: v.id("workspaces"),
-    razorpaySubscriptionId: v.string(),
-    razorpayPlanId: v.string(),
+    source: v.optional(v.union(v.literal("razorpay"), v.literal("wallet"))),
+    razorpaySubscriptionId: v.optional(v.string()),
+    razorpayPlanId: v.optional(v.string()),
     planId: v.id("billingPlans"),
     extraAgents: v.number(),
     agents: v.optional(agentCounts),
@@ -195,11 +197,13 @@ export const billingTables = {
     shortUrl: v.optional(v.string()),
     cancelAtCycleEnd: v.optional(v.boolean()),
     replacesId: v.optional(v.id("billingSubscriptions")),
+    renewAt: v.optional(v.number()),
     createdAt: v.number(),
     updatedAt: v.number(),
   })
     .index("by_razorpay_id", ["razorpaySubscriptionId"])
-    .index("by_workspace", ["workspaceId"]),
+    .index("by_workspace", ["workspaceId"])
+    .index("by_renewAt", ["renewAt"]),
 
   billingRates: defineTable({
     workspaceId: v.optional(v.id("workspaces")),
@@ -411,7 +415,8 @@ export const billingTables = {
       v.literal("topup"),
       v.literal("auto_recharge"),
       v.literal("adjustment"),
-      v.literal("bonus")
+      v.literal("bonus"),
+      v.literal("plan")
     ),
     amountMicros: v.number(),
     balanceAfterMicros: v.number(),

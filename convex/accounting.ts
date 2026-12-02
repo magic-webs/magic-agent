@@ -29,7 +29,12 @@ export const overview = query({
     const truncated = read.length > READ_CAP;
     const rows = read
       .slice(0, READ_CAP)
-      .filter((row) => covers(principal, row.workspaceId) && dateOf(row) < args.to);
+      .filter(
+        (row) =>
+          covers(principal, row.workspaceId) &&
+          dateOf(row) < args.to &&
+          row.method !== "wallet"
+      );
 
     const inPeriod = rows.filter((row) => dateOf(row) >= args.from);
     const previous = rows.filter(

@@ -900,6 +900,7 @@ const KIND_LABEL: Record<Doc<"walletTransactions">["kind"], string> = {
   auto_recharge: "Auto-recharge",
   adjustment: "Adjustment",
   bonus: "Welcome bonus",
+  plan: "Plan",
 };
 
 function WalletHistory() {

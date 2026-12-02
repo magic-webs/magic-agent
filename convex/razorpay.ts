@@ -220,11 +220,17 @@ export const cancelSubscription = action({
     immediately: v.optional(v.boolean()),
   },
   handler: async (ctx, args): Promise<{ atCycleEnd: boolean }> => {
-    const config = requireRazorpay();
     const live = await ctx.runQuery(internal.subscriptions.cancelContext, {
       workspaceId: args.workspaceId,
     });
     if (!live) throw new ConvexError("There is no subscription to cancel.");
+    if (live.source === "wallet" || !live.razorpaySubscriptionId) {
+      return await ctx.runMutation(internal.walletPlans.cancel, {
+        subscriptionId: live.subscriptionId,
+        immediately: args.immediately,
+      });
+    }
+    const config = requireRazorpay();
     const path = `/subscriptions/${live.razorpaySubscriptionId}/cancel`;
 
     let atCycleEnd = !args.immediately && live.charged && live.status === "active";

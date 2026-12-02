@@ -187,10 +187,11 @@ async function onLowBalance(
 async function requestRecharge(
   ctx: MutationCtx,
   account: Doc<"billingAccounts">,
-  settings: Doc<"billingSettings">
+  settings: Doc<"billingSettings">,
+  minimumMicros = 0
 ): Promise<boolean> {
   const amounts = withGst(
-    account.autoRecharge.amountMicros,
+    Math.max(account.autoRecharge.amountMicros, minimumMicros),
     settings.gstPercent
   );
   const ceiling = account.autoRecharge.maxAmountMicros;
@@ -230,6 +231,88 @@ async function requestRecharge(
   return true;
 }
 
+export async function rechargeFor(
+  ctx: MutationCtx,
+  workspaceId: Id<"workspaces">,
+  minimumMicros: number
+): Promise<boolean> {
+  const settings = (await billingTermsFor(ctx, workspaceId))?.settings;
+  if (!settings) return false;
+  const account = await ensureAccount(ctx, workspaceId);
+  const busy =
+    account.rechargeInFlight !== undefined &&
+    Date.now() - account.rechargeInFlight.startedAt < RECHARGE_STALE_MS;
+  if (busy) return true;
+  if (
+    !account.autoRecharge.enabled ||
+    !account.mandateTokenId ||
+    account.autoRecharge.tokenStatus !== "confirmed"
+  ) {
+    return false;
+  }
+  return await requestRecharge(ctx, account, settings, minimumMicros);
+}
+
+async function writeTransaction(
+  ctx: MutationCtx,
+  wallet: Doc<"wallets">,
+  args: {
+    kind: Doc<"walletTransactions">["kind"];
+    amountMicros: number;
+    paymentId?: Id<"billingPayments">;
+    note?: string;
+    by?: string;
+  }
+): Promise<number> {
+  const now = Date.now();
+  const balanceMicros = wallet.balanceMicros + args.amountMicros;
+  await ctx.db.patch("wallets", wallet._id, { balanceMicros, updatedAt: now });
+  const transactionId = await ctx.db.insert("walletTransactions", {
+    workspaceId: wallet.workspaceId,
+    kind: args.kind,
+    amountMicros: args.amountMicros,
+    balanceAfterMicros: balanceMicros,
+    paymentId: args.paymentId,
+    note: args.note,
+    by: args.by,
+    createdAt: now,
+  });
+  await ctx.scheduler.runAfter(0, internal.partnerWallet.sync, { transactionId });
+  return balanceMicros;
+}
+
+export async function spendWallet(
+  ctx: MutationCtx,
+  args: {
+    workspaceId: Id<"workspaces">;
+    amountMicros: number;
+    paymentId?: Id<"billingPayments">;
+    note?: string;
+  }
+): Promise<number> {
+  const settings = (await billingTermsFor(ctx, args.workspaceId))?.settings;
+  const wallet = await ensureWallet(
+    ctx,
+    args.workspaceId,
+    settings?.currency ?? "INR"
+  );
+  const balanceMicros = await writeTransaction(ctx, wallet, {
+    kind: "plan",
+    amountMicros: -args.amountMicros,
+    paymentId: args.paymentId,
+    note: args.note,
+  });
+  if (settings) {
+    const account = await accountFor(ctx, args.workspaceId);
+    const threshold =
+      account?.lowBalanceThresholdMicros ?? settings.defaultThresholdMicros;
+    if (balanceMicros < threshold) {
+      await onLowBalance(ctx, args.workspaceId, balanceMicros, settings);
+    }
+  }
+  return balanceMicros;
+}
+
 /**
  * Put money in: a top-up, a recharge, or an administrator's correction. The
  * only way the balance goes up, so the transaction log is the whole story.
@@ -251,20 +334,7 @@ export async function creditWallet(
     args.workspaceId,
     settings?.currency ?? "INR"
   );
-  const now = Date.now();
-  const balanceMicros = wallet.balanceMicros + args.amountMicros;
-  await ctx.db.patch("wallets", wallet._id, { balanceMicros, updatedAt: now });
-  const transactionId = await ctx.db.insert("walletTransactions", {
-    workspaceId: args.workspaceId,
-    kind: args.kind,
-    amountMicros: args.amountMicros,
-    balanceAfterMicros: balanceMicros,
-    paymentId: args.paymentId,
-    note: args.note,
-    by: args.by,
-    createdAt: now,
-  });
-  await ctx.scheduler.runAfter(0, internal.partnerWallet.sync, { transactionId });
+  const balanceMicros = await writeTransaction(ctx, wallet, args);
 
   // Back above the line: the next dip is news again.
   const account = await accountFor(ctx, args.workspaceId);
@@ -274,6 +344,19 @@ export async function creditWallet(
   ) {
     await ctx.db.patch("billingAccounts", account._id, {
       lowBalanceAlertedAt: undefined,
+    });
+  }
+
+  const plan = account?.subscriptionId
+    ? await ctx.db.get("billingSubscriptions", account.subscriptionId)
+    : null;
+  if (
+    args.amountMicros > 0 &&
+    plan?.source === "wallet" &&
+    (plan.status === "pending" || plan.status === "halted")
+  ) {
+    await ctx.scheduler.runAfter(0, internal.walletPlans.renew, {
+      subscriptionId: plan._id,
     });
   }
   return balanceMicros;

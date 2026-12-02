@@ -764,6 +764,7 @@ export const createForUser = mutation({
     website: v.optional(v.string()),
     description: v.optional(v.string()),
     timezone: v.optional(v.string()),
+    source: v.optional(v.literal("signup")),
   },
   handler: async (ctx, args) => {
     const principal = await requireSignedIn(ctx);
@@ -786,7 +787,7 @@ export const createForUser = mutation({
       timezone,
       locale: indian ? "en-IN" : undefined,
       currency: indian ? "INR" : "USD",
-      source: "magicwebs",
+      source: args.source ?? "magicwebs",
     });
     await ctx.db.patch("users", user._id, {
       workspaceIds: [...user.workspaceIds, workspaceId],

@@ -15,13 +15,14 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { AlertCircleIcon, SparklesIcon, WhatsappIcon } from "@hugeicons/core-free-icons";
-import { useMarketingMutation, useMarketingQuery } from "@/lib/marketing-backend";
+import { useMarketingAction, useMarketingMutation, useMarketingQuery } from "@/lib/marketing-backend";
 
 export default function MarketingLayout({ children }: { children: ReactNode }) {
   const workspace = useWorkspace();
   const overview = useMarketingQuery(api.marketing.overview, { workspaceId: workspace._id });
   const ensureDesk = useMarketingMutation(api.marketing.ensureDesk);
   const setChannel = useMarketingMutation(api.marketing.setChannel);
+  const syncTemplates = useMarketingAction(api.marketingTemplates.sync);
   const deskBlocks = useMarketingQuery(api.subscriptions.deskBlocks, {
     workspaceId: workspace._id,
   });
@@ -73,6 +74,7 @@ export default function MarketingLayout({ children }: { children: ReactNode }) {
                 setSavingChannel(true);
                 try {
                   await setChannel({ workspaceId: workspace._id, channelId: channelId as Id<"channels"> });
+                  await syncTemplates({ workspaceId: workspace._id }).catch(() => null);
                 } catch (error) {
                   fail("Could not switch the number", error);
                 } finally {

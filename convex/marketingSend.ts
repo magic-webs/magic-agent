@@ -16,6 +16,7 @@ import {
   renderTemplate,
   sampleValues,
   templateBlocker,
+  accountBlocker,
   withExamples,
   zonedParts,
 } from "./lib/marketing";
@@ -33,6 +34,7 @@ type Channel = {
   apiVersion: string;
   phoneNumberId: string;
   accessToken: string;
+  wabaId?: string | null;
 };
 
 async function sendTemplate(
@@ -217,7 +219,7 @@ function blocker(context: {
   const unapproved = templateBlocker(context.template);
   if (unapproved) return unapproved;
   if (!context.channel) return "There is no active WhatsApp channel to send from.";
-  return context.walletBlock;
+  return accountBlocker(context.template, context.channel.wabaId) ?? context.walletBlock;
 }
 
 const MESSAGE_VARIABLE = /\{\{\s*message\s*\}\}/;

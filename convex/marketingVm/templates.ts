@@ -2,7 +2,7 @@ import { ConvexError, v } from "convex/values";
 import { internalAction, internalMutation, internalQuery } from "../_generated/server";
 import type { Id } from "../_generated/dataModel";
 import { ensureMarketingDesk } from "../agents";
-import { marketingThread, sendingChannel, writeMarketingMessage } from "../marketing";
+import { marketingThread, panelsFor, sendingChannel, writeMarketingMessage } from "../marketing";
 import { billingEventFor, charge } from "../lib/charge";
 import { deleteFile, newFileKey, r2, uploadUrlFor } from "../lib/files";
 import { normalisePhone } from "../lib/notifications";
@@ -59,6 +59,7 @@ export const panel = internalQuery({
             wabaId: channel.whatsapp.wabaId ?? null,
           }
         : null,
+      panels: await panelsFor(ctx, args.workspaceId),
     };
   },
 });

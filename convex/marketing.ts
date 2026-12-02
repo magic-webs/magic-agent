@@ -242,13 +242,14 @@ export const overview = query({
 
     const settings = await settingsFor(ctx, args.workspaceId);
     const { channel, channels } = await channelChoice(ctx, args.workspaceId);
+    const wabaId = (await sendingChannel(ctx, args.workspaceId))?.whatsapp?.wabaId;
 
     const audience = await audienceCountsFor(ctx, args.workspaceId);
 
     return {
       timezone: workspace.timezone,
       desk: desk ? { _id: desk._id, botName: desk.botName } : null,
-      templates: templates.map(withMeta),
+      templates: templates.filter((template) => inAccount(template, wabaId)).map(withMeta),
       settings: {
         birthdayEnabled: settings?.birthdayEnabled ?? false,
         birthdayTemplateId: settings?.birthdayTemplateId ?? null,
@@ -1098,6 +1099,7 @@ type SendContext = {
     apiVersion: string;
     phoneNumberId: string;
     accessToken: string;
+    wabaId: string | null;
   } | null;
   /** Why the wallet cannot pay for this template now, if it cannot. */
   walletBlock: string | null;
@@ -1141,6 +1143,7 @@ async function sendContext(
           apiVersion: channel.whatsapp.apiVersion,
           phoneNumberId: channel.whatsapp.phoneNumberId,
           accessToken: channel.whatsapp.accessToken,
+          wabaId: channel.whatsapp.wabaId ?? null,
         }
       : null,
   };
@@ -1901,6 +1904,28 @@ function panelOf(channel: Doc<"channels"> | null) {
     : null;
 }
 
+/** Every WhatsApp business account the workspace sends from, the chosen number's first. */
+export async function panelsFor(ctx: QueryCtx, workspaceId: Id<"workspaces">) {
+  const { channels, chosen } = await marketingChannels(ctx, workspaceId);
+  const ordered = chosen ? [chosen, ...channels.filter((c) => c._id !== chosen._id)] : channels;
+  const seen = new Set<string>();
+  const panels = [];
+  for (const channel of ordered) {
+    const panel = panelOf(channel);
+    if (!panel) continue;
+    const key = panel.wabaId ?? `${panel.apiBaseUrl}|${panel.accessToken}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    panels.push({ ...panel, current: channel._id === chosen?._id });
+  }
+  return panels;
+}
+
+/** Templates approved in another number's account are hidden; ones from no known account show everywhere. */
+export function inAccount(template: { wabaId?: string | null }, wabaId: string | null | undefined) {
+  return !template.wabaId || !wabaId || template.wabaId === wabaId;
+}
+
 /** One template and where to apply it. Checks the caller may. */
 export const applyContext = internalQuery({
   args: { templateId: v.id("marketingTemplates") },
@@ -1939,7 +1964,7 @@ export const reviewContext = internalQuery({
       .withIndex("by_workspace", (q) => q.eq("workspaceId", args.workspaceId))
       .take(200);
     return {
-      panel: panelOf(await sendingChannel(ctx, args.workspaceId)),
+      panels: await panelsFor(ctx, args.workspaceId),
       templates: templates
         .filter((t) => t.metaTemplateName)
         .map((t) => ({
@@ -1948,6 +1973,7 @@ export const reviewContext = internalQuery({
           languageCode: t.languageCode,
           metaStatus: t.metaStatus ?? null,
           appliedAt: t.appliedAt ?? null,
+          wabaId: t.wabaId ?? null,
         })),
     };
   },
@@ -1968,6 +1994,7 @@ export const recordApplied = internalMutation({
     metaTemplateId: v.optional(v.string()),
     status: v.string(),
     category: v.optional(v.string()),
+    wabaId: v.string(),
   },
   handler: async (ctx, args) => {
     const template = await ctx.db.get("marketingTemplates", args.templateId);
@@ -1975,6 +2002,7 @@ export const recordApplied = internalMutation({
     const category = metaCategory(args.category);
     const now = Date.now();
     await ctx.db.patch("marketingTemplates", template._id, {
+      wabaId: args.wabaId,
       metaTemplateName: args.metaTemplateName,
       metaTemplateId: args.metaTemplateId ?? template.metaTemplateId,
       metaStatus: args.status.toUpperCase(),
@@ -2000,6 +2028,7 @@ export const recordReviews = internalMutation({
         reason: v.optional(v.string()),
         category: v.optional(v.string()),
         quality: v.optional(v.string()),
+        wabaId: v.optional(v.string()),
       })
     ),
   },
@@ -2008,6 +2037,9 @@ export const recordReviews = internalMutation({
     for (const row of args.rows) {
       const template = await ctx.db.get("marketingTemplates", row.templateId);
       if (!template) continue;
+      if (row.wabaId && template.wabaId !== row.wabaId) {
+        await ctx.db.patch("marketingTemplates", template._id, { wabaId: row.wabaId });
+      }
       // An edit not yet applied stays marked as one: Meta's status is for
       // the text it has, not the text on screen.
       if (template.metaStatus === "CHANGED") continue;
@@ -2041,6 +2073,7 @@ export const recordReviews = internalMutation({
 export const importTemplates = internalMutation({
   args: {
     workspaceId: v.id("workspaces"),
+    wabaId: v.string(),
     templates: v.array(
       v.object({
         name: v.string(),
@@ -2064,7 +2097,11 @@ export const importTemplates = internalMutation({
       .query("marketingTemplates")
       .withIndex("by_workspace", (q) => q.eq("workspaceId", args.workspaceId))
       .take(500);
-    const taken = new Set(existing.map((t) => `${t.metaTemplateName}|${t.languageCode}`));
+    const taken = new Set(
+      existing
+        .filter((t) => !t.wabaId || t.wabaId === args.wabaId)
+        .map((t) => `${t.metaTemplateName}|${t.languageCode}`)
+    );
     let imported = 0;
     const now = Date.now();
     for (const template of args.templates) {
@@ -2081,6 +2118,7 @@ export const importTemplates = internalMutation({
         workspaceId: args.workspaceId,
         occasion: "general",
         ...template,
+        wabaId: args.wabaId,
         createdAt: now,
         updatedAt: now,
       });

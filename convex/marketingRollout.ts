@@ -11,7 +11,7 @@ import { internalMutation } from "./functions";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { requireArea, requireWorkspace } from "./lib/auth";
-import { templateBlocker, zonedParts } from "./lib/marketing";
+import { accountBlocker, templateBlocker, zonedParts } from "./lib/marketing";
 import { eventKey, hourlySent, statsFor, waveKey, type MarketingCounts } from "./lib/marketingStats";
 import {
   dailyLimit,
@@ -373,7 +373,9 @@ export const act = internalMutation({
       quality: health?.quality ?? "UNKNOWN",
       limit: dailyLimit(limitTier),
       hours,
-      templateBlocker: template ? templateBlocker(template) : "The template was removed.",
+      templateBlocker: template
+        ? (templateBlocker(template) ?? accountBlocker(template, channel?.whatsapp?.wabaId))
+        : "The template was removed.",
       templateQuality: template?.qualityScore,
       previous,
       waveEndedAt: rollout.waveEndedAt,

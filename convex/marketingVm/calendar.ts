@@ -2,7 +2,7 @@ import { v } from "convex/values";
 import { internalQuery } from "../_generated/server";
 import { internalMutation } from "../functions";
 import type { Id } from "../_generated/dataModel";
-import { channelChoice, chooseChannel } from "../marketing";
+import { channelChoice, chooseChannel, sendingChannel } from "../marketing";
 
 const BILLING_SCAN = 8000;
 
@@ -13,6 +13,7 @@ type OverviewInfo = {
   desk: { _id: Id<"agents">; botName: string } | null;
   channel: ChannelSummary | null;
   channels: ChannelSummary[];
+  wabaId: string | null;
   filesBaseUrl: string | null;
 };
 
@@ -31,6 +32,7 @@ export const overviewInfo = internalQuery({
       desk: desk ? { _id: desk._id, botName: desk.botName } : null,
       channel,
       channels,
+      wabaId: (await sendingChannel(ctx, args.workspaceId))?.whatsapp?.wabaId ?? null,
       filesBaseUrl: process.env.R2_PUBLIC_URL ?? null,
     };
   },

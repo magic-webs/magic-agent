@@ -39,6 +39,7 @@ export const context = internalQuery({
             apiVersion: channel.whatsapp.apiVersion,
             phoneNumberId: channel.whatsapp.phoneNumberId,
             accessToken: channel.whatsapp.accessToken,
+            wabaId: channel.whatsapp.wabaId ?? null,
           }
         : null,
     };

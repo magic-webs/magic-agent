@@ -309,6 +309,15 @@ export function templateProblems(body: string): string[] {
   return problems;
 }
 
+/** A template approved in one WhatsApp business account cannot send from a number in another. */
+export function accountBlocker(
+  template: { name: string; wabaId?: string | null },
+  wabaId: string | null | undefined
+): string | null {
+  if (!template.wabaId || !wabaId || template.wabaId === wabaId) return null;
+  return `“${template.name}” is approved on your other WhatsApp number's account, not the one marketing sends from. Pick that number at the top of Marketing, or apply the template on this one.`;
+}
+
 /**
  * Why a template cannot send right now, in words the owner can act on, or
  * null when it can. The sender and the page read the same answer.

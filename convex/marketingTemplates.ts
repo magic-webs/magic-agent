@@ -54,6 +54,8 @@ import { looksLikeLanguageCode } from "./lib/metaLanguages";
 const NO_PANEL = "Connect a WhatsApp number under Channels first — templates are applied through it.";
 const NO_WABA =
   "The WhatsApp channel has no WABA ID. Add it on the channel under Channels, then apply again.";
+const OTHER_ACCOUNT =
+  "This template belongs to your other WhatsApp number's account. Pick that number at the top to apply it.";
 
 const UPLOAD_TIMEOUT_MS = 60_000;
 const RATE_LIMIT_WAITS_MS = [20_000, 40_000, 65_000];
@@ -170,6 +172,9 @@ export const apply = action({
     if (template.metaStatus === "PENDING") {
       throw new ConvexError("Meta is still reviewing it. Apply again once it has decided.");
     }
+    const wabaId = panel.wabaId ?? (await discoverWaba(panel));
+    if (!wabaId) throw new ConvexError(NO_WABA);
+    if (template.wabaId && template.wabaId !== wabaId) throw new ConvexError(OTHER_ACCOUNT);
     const cards = template.cards?.length ? template.cards : undefined;
     const problems = [
       ...templateProblems(template.body),
@@ -224,8 +229,6 @@ export const apply = action({
       url = `${panelRoot(panel)}/${template.metaTemplateId}`;
       payload = { category, components };
     } else {
-      const wabaId = panel.wabaId ?? (await discoverWaba(panel));
-      if (!wabaId) throw new ConvexError(NO_WABA);
       url = `${panelRoot(panel)}/${wabaId}/message_templates`;
       payload = { name, category, language: template.languageCode, components };
     }
@@ -264,6 +267,7 @@ export const apply = action({
       metaTemplateId: inner.id !== undefined ? String(inner.id) : undefined,
       status,
       category: typeof inner.category === "string" ? inner.category : undefined,
+      wabaId,
     });
     return { status: status.toUpperCase(), name };
   },
@@ -275,7 +279,10 @@ type LinkedTemplate = {
   languageCode: string;
   metaStatus: string | null;
   appliedAt: number | null;
+  wabaId: string | null;
 };
+
+type AccountPanel = PanelConfig & { wabaId?: string | null; current: boolean };
 
 /** Long enough for Meta's list to show a template it has just been sent. */
 const LISTING_GRACE_MS = 15 * 60 * 1000;
@@ -287,18 +294,34 @@ const linkedTo = (row: PanelTemplate, templates: LinkedTemplate[]) =>
       sameLanguage(row.language, template.languageCode)
   );
 
-async function listPanel(panel: PanelConfig & { wabaId?: string | null }) {
+async function listPanel(panel: AccountPanel) {
   const wabaId = panel.wabaId ?? (await discoverWaba(panel));
   if (!wabaId) throw new ConvexError(NO_WABA);
   const listed = await listTemplates(panel, wabaId);
   if (!listed.ok) throw new ConvexError(listed.error);
-  return listed.templates;
+  return { wabaId, listed: listed.templates };
+}
+
+/** This account's templates: stamped with it, found in its list, or unclaimed while it is the chosen number's. */
+function ofAccount(templates: LinkedTemplate[], listed: PanelTemplate[], wabaId: string, current: boolean) {
+  return templates.filter((template) =>
+    template.wabaId
+      ? template.wabaId === wabaId
+      : current || listed.some((row) => linkedTo(row, [template]))
+  );
+}
+
+function claim(templates: LinkedTemplate[], listed: PanelTemplate[], wabaId: string) {
+  for (const template of templates) {
+    if (!template.wabaId && listed.some((row) => linkedTo(row, [template]))) template.wabaId = wabaId;
+  }
 }
 
 async function recordReviews(
   ctx: ActionCtx,
   templates: LinkedTemplate[],
-  listed: PanelTemplate[]
+  listed: PanelTemplate[],
+  wabaId: string
 ): Promise<number> {
   const now = Date.now();
   const rows = templates.flatMap((template) => {
@@ -316,6 +339,7 @@ async function recordReviews(
           reason: found.rejectedReason,
           category: found.category,
           quality: found.quality,
+          wabaId,
         },
       ];
     }
@@ -340,9 +364,16 @@ async function reviewWorkspace(
   workspaceId: Id<"workspaces">
 ): Promise<number> {
   const context = await ctx.runQuery(internal.marketing.reviewContext, { workspaceId });
-  if (!context.panel) throw new ConvexError(NO_PANEL);
+  if (context.panels.length === 0) throw new ConvexError(NO_PANEL);
   if (context.templates.length === 0) return 0;
-  return await recordReviews(ctx, context.templates, await listPanel(context.panel));
+  let changed = 0;
+  for (const panel of context.panels) {
+    const { wabaId, listed } = await listPanel(panel);
+    const mine = ofAccount(context.templates, listed, wabaId, panel.current);
+    changed += await recordReviews(ctx, mine, listed, wabaId);
+    claim(mine, listed, wabaId);
+  }
+  return changed;
 }
 
 const NAMED_VARIABLES = ["name", "message", "event", "date", "venue", "business"] as const;
@@ -518,55 +549,72 @@ export const sync = action({
     const context = await ctx.runQuery(internal.marketing.reviewContext, {
       workspaceId: args.workspaceId,
     });
-    if (!context.panel) throw new ConvexError(NO_PANEL);
-    const listed = (await listPanel(context.panel)).filter((row) => !GONE.has(row.status));
-    const changed = await recordReviews(ctx, context.templates, listed);
-
-    const ready = [];
-    let skipped = 0;
-    for (const row of listed) {
-      if (linkedTo(row, context.templates)) continue;
-      const found = fromPanel(row);
-      if (!found) {
-        skipped++;
-        continue;
-      }
-      const { media, cards, ...template } = found;
-      if (cards) {
-        const stored: TemplateCard[] = [];
-        for (const card of cards) {
-          const cardMedia = await storeMedia(ctx, args.workspaceId, card.media);
-          if (!cardMedia) break;
-          stored.push({ media: cardMedia, body: card.body, buttons: card.buttons });
-        }
-        if (stored.length < cards.length) {
-          skipped++;
-          continue;
-        }
-        ready.push({ ...template, cards: stored });
-        continue;
-      }
-      if (!media) {
-        ready.push(template);
-        continue;
-      }
-      const headerMedia = await storeMedia(ctx, args.workspaceId, media);
-      if (!headerMedia) {
-        skipped++;
-        continue;
-      }
-      ready.push({ ...template, headerMedia });
+    if (context.panels.length === 0) throw new ConvexError(NO_PANEL);
+    const totals = { total: 0, imported: 0, skipped: 0, changed: 0 };
+    for (const panel of context.panels) {
+      const result = await syncAccount(ctx, args.workspaceId, context.templates, panel);
+      totals.total += result.total;
+      totals.imported += result.imported;
+      totals.skipped += result.skipped;
+      totals.changed += result.changed;
     }
-
-    const { imported } = ready.length
-      ? await ctx.runMutation(internal.marketing.importTemplates, {
-          workspaceId: args.workspaceId,
-          templates: ready,
-        })
-      : { imported: 0 };
-    return { total: listed.length, imported, skipped, changed };
+    return totals;
   },
 });
+
+async function syncAccount(
+  ctx: ActionCtx,
+  workspaceId: Id<"workspaces">,
+  templates: LinkedTemplate[],
+  panel: AccountPanel
+) {
+  const { wabaId, listed: all } = await listPanel(panel);
+  const listed = all.filter((row) => !GONE.has(row.status));
+  const mine = ofAccount(templates, listed, wabaId, panel.current);
+  const changed = await recordReviews(ctx, mine, listed, wabaId);
+  claim(mine, listed, wabaId);
+
+  const ready = [];
+  let skipped = 0;
+  for (const row of listed) {
+    if (linkedTo(row, mine)) continue;
+    const found = fromPanel(row);
+    if (!found) {
+      skipped++;
+      continue;
+    }
+    const { media, cards, ...template } = found;
+    if (cards) {
+      const stored: TemplateCard[] = [];
+      for (const card of cards) {
+        const cardMedia = await storeMedia(ctx, workspaceId, card.media);
+        if (!cardMedia) break;
+        stored.push({ media: cardMedia, body: card.body, buttons: card.buttons });
+      }
+      if (stored.length < cards.length) {
+        skipped++;
+        continue;
+      }
+      ready.push({ ...template, cards: stored });
+      continue;
+    }
+    if (!media) {
+      ready.push(template);
+      continue;
+    }
+    const headerMedia = await storeMedia(ctx, workspaceId, media);
+    if (!headerMedia) {
+      skipped++;
+      continue;
+    }
+    ready.push({ ...template, headerMedia });
+  }
+
+  const { imported } = ready.length
+    ? await ctx.runMutation(internal.marketing.importTemplates, { workspaceId, wabaId, templates: ready })
+    : { imported: 0 };
+  return { total: listed.length, imported, skipped, changed };
+}
 
 /** "Check status" on the Templates tab. */
 export const checkStatus = action({

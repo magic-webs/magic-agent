@@ -156,6 +156,7 @@ export const marketingTables = {
     metaStatus: v.optional(v.string()),
     metaTemplateId: v.optional(v.string()),
     metaRejectedReason: v.optional(v.string()),
+    wabaId: v.optional(v.string()),
     appliedAt: v.optional(v.number()),
     languageCode: v.string(),
     category: v.optional(

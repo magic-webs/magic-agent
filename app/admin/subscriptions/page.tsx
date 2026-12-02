@@ -1241,19 +1241,27 @@ function CustomerBillingSection({ account }: { account: AccountRow }) {
       ? account.subscription
       : null;
   const mismatch =
-    live !== null && payment !== "any" && live.source !== payment;
+    live !== null && payment === "razorpay" && live.source !== payment;
+  const startsOnWallet =
+    payment === "wallet" && account.planName !== null && live?.source !== "wallet";
 
   const save = () =>
     void run("Could not save customer billing", async () => {
-      await update({
+      const result = await update({
         workspaceId: account.workspaceId,
         planPayment: payment === "any" ? null : payment,
         hiddenBillingTabs: hidden,
       });
+      const started = result?.walletPlan;
       return {
-        title: "Customer billing saved",
-        description:
-          hidden.length === TAB_CHOICES.length
+        title: started
+          ? `${account.name}'s ${started.planName} plan now renews from the wallet`
+          : "Customer billing saved",
+        description: started
+          ? started.startAt
+            ? `The first month comes out of the wallet on ${formatDay(started.startAt)}, and each month after.`
+            : "This month is due now: it is taken from the wallet, or waits for a top-up through the grace period."
+          : hidden.length === TAB_CHOICES.length
             ? `${account.name} no longer sees Billing.`
             : undefined,
       };
@@ -1291,6 +1299,14 @@ function CustomerBillingSection({ account }: { account: AccountRow }) {
           ))}
         </ToggleGroup>
       </Field>
+      {startsOnWallet ? (
+        <Note>
+          Saving puts {account.name} on its {account.planName ?? "current"} plan,
+          paid from the wallet each month. It starts when{" "}
+          {live ? "the plan it pays for now" : "its trial or paid-up time"} ends
+          {live ? ", and the card or UPI autopay is cancelled" : ""}.
+        </Note>
+      ) : null}
       {mismatch && live ? (
         <Note tone="warn">
           The plan running now keeps renewing{" "}
@@ -1337,7 +1353,7 @@ function CustomerBillingSection({ account }: { account: AccountRow }) {
           to lock, but has no way to pay from it — arrange payment with them.
         </Note>
       ) : null}
-      <SaveButton busy={busy} disabled={!dirty} onClick={save}>
+      <SaveButton busy={busy} disabled={!dirty && !startsOnWallet} onClick={save}>
         Save customer billing
       </SaveButton>
     </Section>

@@ -59,6 +59,7 @@ import {
   type AgentCounts,
 } from "./lib/plans";
 import { walletFor } from "./lib/wallet";
+import { startWalletPlan } from "./walletPlans";
 import { agentCounts } from "./schema/billing";
 import { billingTab, planPayment } from "./schema/validators";
 
@@ -643,7 +644,25 @@ export const adminUpdateAccount = mutation({
       patch.hiddenBillingTabs = hidden.length > 0 ? hidden : undefined;
     }
     await ctx.db.patch("billingAccounts", account._id, patch);
-    return null;
+
+    // Wallet only puts the account on its plan, paid from the wallet, from
+    // when what it has now ends: nobody has to check out for it.
+    const onWallet =
+      live !== null && live.source === "wallet" && CHARGEABLE.has(live.status);
+    if (args.planPayment !== "wallet" || onWallet) return { walletPlan: null };
+    const workspace = await ctx.db.get("workspaces", args.workspaceId);
+    if (!workspace) throw new ConvexError("Workspace not found");
+    const { plan } = await standingOf(ctx, workspace, Date.now());
+    if (!plan) return { walletPlan: null };
+    const saved = await ctx.db.get("billingAccounts", account._id);
+    const { startAt } = await startWalletPlan(ctx, {
+      workspaceId: args.workspaceId,
+      planId: plan._id,
+      extraAgents: saved?.extraAgents ?? 0,
+      agents: isPerAgent(plan) ? (saved?.agents ?? { ai: 1, human: 0 }) : undefined,
+      waitForTopUp: true,
+    });
+    return { walletPlan: { planName: plan.name, startAt } };
   },
 });
 

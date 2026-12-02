@@ -1,11 +1,11 @@
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
-import type { Doc } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { internalMutation, mutation } from "./functions";
 import { billingTermsFor, ensureAccount } from "./lib/account";
 import { formatMoney } from "./lib/billing";
-import { PLATFORM_LOCALE, addMonth, planLine } from "./lib/plans";
+import { PLATFORM_LOCALE, addMonth, planLine, type AgentCounts } from "./lib/plans";
 import { rechargeFor, spendWallet, walletFor } from "./lib/wallet";
 import { agentCounts } from "./schema/billing";
 import { checkoutTerms } from "./subscriptions";
@@ -157,6 +157,83 @@ async function renewOne(
   }
 }
 
+/**
+ * Puts the account on a plan paid from the wallet. With `waitForTopUp`, a
+ * wallet too short to pay a month due now does not refuse it: the plan is
+ * made, and the renewal sweep holds it for a top-up through the grace period.
+ */
+export async function startWalletPlan(
+  ctx: MutationCtx,
+  args: {
+    workspaceId: Id<"workspaces">;
+    planId: Id<"billingPlans">;
+    extraAgents: number;
+    agents?: AgentCounts;
+    waitForTopUp?: boolean;
+  }
+): Promise<{ startAt: number | null }> {
+  const now = Date.now();
+  const { waitForTopUp, ...checkout } = args;
+  const terms = await checkoutTerms(ctx, { ...checkout, now, source: "wallet" });
+  const { quote, settings } = terms;
+  const startAt = terms.startAt ?? now;
+
+  const wallet = await walletFor(ctx, args.workspaceId);
+  const balance = wallet?.balanceMicros ?? 0;
+  const short = terms.startAt === null && balance < quote.subtotalMicros;
+  if (short && !waitForTopUp) {
+    throw new ConvexError(
+      `The wallet holds ${money(balance, settings.currency)}, and the plan takes ${money(quote.subtotalMicros, settings.currency)} a month. Top up first.`
+    );
+  }
+
+  if (terms.current) await endSubscription(ctx, terms.current);
+  if (terms.pending) {
+    await ctx.db.patch("billingSubscriptions", terms.pending._id, {
+      status: "cancelled",
+      updatedAt: now,
+    });
+    await endSubscription(ctx, terms.pending);
+  }
+
+  const subscriptionId = await ctx.db.insert("billingSubscriptions", {
+    workspaceId: args.workspaceId,
+    source: "wallet",
+    planId: terms.plan._id,
+    extraAgents: terms.extraAgents,
+    agents: terms.agents ?? undefined,
+    subtotalMicros: quote.subtotalMicros,
+    gstMicros: 0,
+    totalMicros: quote.subtotalMicros,
+    currency: settings.currency,
+    status: "authenticated",
+    startAt,
+    chargeAt: startAt,
+    renewAt: startAt,
+    paidCount: 0,
+    replacesId: terms.live?._id,
+    createdAt: now,
+    updatedAt: now,
+  });
+  const account = await ensureAccount(ctx, args.workspaceId);
+  await ctx.db.patch("billingAccounts", account._id, {
+    subscriptionId,
+    pendingSubscriptionId: undefined,
+    planId: terms.plan._id,
+    extraAgents: terms.extraAgents,
+    agents: terms.agents ?? undefined,
+    mode: "wallet",
+    updatedAt: now,
+  });
+
+  if (terms.startAt === null) {
+    const row = await ctx.db.get("billingSubscriptions", subscriptionId);
+    if (row && short) await renewOne(ctx, row, true);
+    else if (row) await chargeMonth(ctx, row, now);
+  }
+  return { startAt: terms.startAt };
+}
+
 export const start = mutation({
   args: {
     workspaceId: v.id("workspaces"),
@@ -164,65 +241,7 @@ export const start = mutation({
     extraAgents: v.number(),
     agents: v.optional(agentCounts),
   },
-  handler: async (ctx, args) => {
-    const now = Date.now();
-    const terms = await checkoutTerms(ctx, { ...args, now, source: "wallet" });
-    const { quote, settings } = terms;
-    const startAt = terms.startAt ?? now;
-
-    const wallet = await walletFor(ctx, args.workspaceId);
-    const balance = wallet?.balanceMicros ?? 0;
-    if (terms.startAt === null && balance < quote.subtotalMicros) {
-      throw new ConvexError(
-        `The wallet holds ${money(balance, settings.currency)}, and the plan takes ${money(quote.subtotalMicros, settings.currency)} a month. Top up first.`
-      );
-    }
-
-    if (terms.current) await endSubscription(ctx, terms.current);
-    if (terms.pending) {
-      await ctx.db.patch("billingSubscriptions", terms.pending._id, {
-        status: "cancelled",
-        updatedAt: now,
-      });
-      await endSubscription(ctx, terms.pending);
-    }
-
-    const subscriptionId = await ctx.db.insert("billingSubscriptions", {
-      workspaceId: args.workspaceId,
-      source: "wallet",
-      planId: terms.plan._id,
-      extraAgents: terms.extraAgents,
-      agents: terms.agents ?? undefined,
-      subtotalMicros: quote.subtotalMicros,
-      gstMicros: 0,
-      totalMicros: quote.subtotalMicros,
-      currency: settings.currency,
-      status: "authenticated",
-      startAt,
-      chargeAt: startAt,
-      renewAt: startAt,
-      paidCount: 0,
-      replacesId: terms.live?._id,
-      createdAt: now,
-      updatedAt: now,
-    });
-    const account = await ensureAccount(ctx, args.workspaceId);
-    await ctx.db.patch("billingAccounts", account._id, {
-      subscriptionId,
-      pendingSubscriptionId: undefined,
-      planId: terms.plan._id,
-      extraAgents: terms.extraAgents,
-      agents: terms.agents ?? undefined,
-      mode: "wallet",
-      updatedAt: now,
-    });
-
-    if (terms.startAt === null) {
-      const row = await ctx.db.get("billingSubscriptions", subscriptionId);
-      if (row) await chargeMonth(ctx, row, now);
-    }
-    return { startAt: terms.startAt };
-  },
+  handler: async (ctx, args) => await startWalletPlan(ctx, args),
 });
 
 export const cancel = internalMutation({

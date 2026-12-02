@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import {
@@ -61,6 +61,9 @@ import { friendlyError } from "@/lib/errors";
 
 const APPEARANCE_ICONS = { light: Sun03Icon, dark: Moon02Icon, system: ComputerIcon };
 
+const TABS = ["access", "conversations", "assistant", "theme", "storage", "danger"] as const;
+const OWNER_TABS: readonly string[] = ["conversations", "assistant", "danger"];
+
 /**
  * Light, dark or the device's setting. Unlike everything else on this page it
  * is not the workspace's: it is kept in this browser, applies the moment it is
@@ -111,6 +114,20 @@ export default function WorkspaceSettingsPage() {
   const workspace = useWorkspace();
   const updateWorkspace = useMutation(api.workspaces.update);
   const { isOwner } = useAccess();
+  const router = useRouter();
+  const pathname = usePathname();
+  const params = useSearchParams();
+  const requested = params.get("tab");
+  const tab =
+    TABS.find((name) => name === requested && (isOwner || !OWNER_TABS.includes(name))) ?? "access";
+
+  const openTab = (next: string) => {
+    const query = new URLSearchParams(params.toString());
+    if (next === "access") query.delete("tab");
+    else query.set("tab", next);
+    const search = query.toString();
+    router.replace(search ? `${pathname}?${search}` : pathname, { scroll: false });
+  };
 
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState({
@@ -191,7 +208,7 @@ export default function WorkspaceSettingsPage() {
       </header>
 
       <div className="flex min-w-0 flex-col gap-5 p-4 sm:p-6">
-        <Tabs defaultValue="access" className="gap-4">
+        <Tabs value={tab} onValueChange={(next) => openTab(String(next))} className="gap-4">
           <TabsList>
             <TabsTrigger value="access">Access</TabsTrigger>
             {isOwner ? (

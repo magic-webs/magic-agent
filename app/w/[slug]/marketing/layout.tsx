@@ -4,11 +4,13 @@ import { useState, type ReactNode } from "react";
 import Link from "next/link";
 
 import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
 import { useWorkspace } from "@/components/workspace-provider";
 import { AgentAvatar } from "@/components/agent-avatar";
 import { fail } from "@/components/marketing/format";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { SelectField } from "@/components/select-field";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { HugeiconsIcon } from "@hugeicons/react";
@@ -19,10 +21,12 @@ export default function MarketingLayout({ children }: { children: ReactNode }) {
   const workspace = useWorkspace();
   const overview = useMarketingQuery(api.marketing.overview, { workspaceId: workspace._id });
   const ensureDesk = useMarketingMutation(api.marketing.ensureDesk);
+  const setChannel = useMarketingMutation(api.marketing.setChannel);
   const deskBlocks = useMarketingQuery(api.subscriptions.deskBlocks, {
     workspaceId: workspace._id,
   });
   const [creatingDesk, setCreatingDesk] = useState(false);
+  const [savingChannel, setSavingChannel] = useState(false);
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-5 overflow-y-auto p-4 sm:p-6">
@@ -53,6 +57,30 @@ export default function MarketingLayout({ children }: { children: ReactNode }) {
               )}
             </p>
           </div>
+          {overview.channel && (overview.channels?.length ?? 0) > 1 ? (
+            <SelectField
+              aria-label="WhatsApp number"
+              size="sm"
+              className="w-56"
+              disabled={savingChannel}
+              value={overview.channel._id}
+              options={overview.channels.map((channel) => ({
+                value: channel._id,
+                label: channel.phone ? `${channel.name} · ${channel.phone}` : channel.name,
+              }))}
+              onValueChange={async (channelId) => {
+                if (!channelId || channelId === overview.channel?._id) return;
+                setSavingChannel(true);
+                try {
+                  await setChannel({ workspaceId: workspace._id, channelId: channelId as Id<"channels"> });
+                } catch (error) {
+                  fail("Could not switch the number", error);
+                } finally {
+                  setSavingChannel(false);
+                }
+              }}
+            />
+          ) : null}
           {overview.desk ? (
             <Button
               size="sm"

@@ -29,6 +29,7 @@ export const workspacesTables = {
   workspaces: defineTable({
     marketingMirror: v.optional(v.boolean()),
     marketingOnVm: v.optional(v.boolean()),
+    marketingChannelId: v.optional(v.id("channels")),
     name: v.string(),
     slug: v.string(),
     ownerName: v.optional(v.string()),

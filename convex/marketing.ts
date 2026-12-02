@@ -138,23 +138,48 @@ function personOf(contact: Doc<"contacts">) {
   };
 }
 
-/** The number greetings go out from: the workspace's first live WhatsApp channel. */
+function canSend(channel: Doc<"channels">) {
+  return channel.type === "whatsapp" && channel.status === "active" && Boolean(channel.whatsapp);
+}
+
+async function marketingChannels(ctx: QueryCtx, workspaceId: Id<"workspaces">) {
+  const all = await ctx.db
+    .query("channels")
+    .withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId))
+    .collect();
+  const channels = all.filter(canSend);
+  const workspace = await ctx.db.get("workspaces", workspaceId);
+  const chosen = channels.find((channel) => channel._id === workspace?.marketingChannelId) ?? channels[0] ?? null;
+  return { channels, chosen };
+}
+
+/** The number marketing goes out from: the one chosen on the desk, else the first live WhatsApp channel. */
 export async function sendingChannel(
   ctx: QueryCtx,
   workspaceId: Id<"workspaces">
 ): Promise<Doc<"channels"> | null> {
-  const channels = await ctx.db
-    .query("channels")
-    .withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId))
-    .collect();
-  return (
-    channels.find(
-      (channel) =>
-        channel.type === "whatsapp" &&
-        channel.status === "active" &&
-        Boolean(channel.whatsapp)
-    ) ?? null
-  );
+  return (await marketingChannels(ctx, workspaceId)).chosen;
+}
+
+function channelSummary(channel: Doc<"channels">) {
+  return { _id: channel._id, name: channel.name, phone: channel.whatsapp?.displayPhoneNumber ?? null };
+}
+
+export async function channelChoice(ctx: QueryCtx, workspaceId: Id<"workspaces">) {
+  const { channels, chosen } = await marketingChannels(ctx, workspaceId);
+  return { channel: chosen ? channelSummary(chosen) : null, channels: channels.map(channelSummary) };
+}
+
+export async function chooseChannel(
+  ctx: MutationCtx,
+  workspaceId: Id<"workspaces">,
+  channelId: Id<"channels">
+) {
+  const channel = await ctx.db.get("channels", channelId);
+  if (!channel || channel.workspaceId !== workspaceId || !canSend(channel)) {
+    throw new ConvexError("That WhatsApp number is not connected");
+  }
+  await ctx.db.patch("workspaces", workspaceId, { marketingChannelId: channelId, updatedAt: Date.now() });
 }
 
 export async function templateInWorkspace(
@@ -216,7 +241,7 @@ export const overview = query({
     templates.sort((a, b) => a.createdAt - b.createdAt);
 
     const settings = await settingsFor(ctx, args.workspaceId);
-    const channel = await sendingChannel(ctx, args.workspaceId);
+    const { channel, channels } = await channelChoice(ctx, args.workspaceId);
 
     const audience = await audienceCountsFor(ctx, args.workspaceId);
 
@@ -230,17 +255,21 @@ export const overview = query({
         birthdayHour: settings?.birthdayHour ?? DEFAULT_BIRTHDAY_HOUR,
         lastBirthdayRun: settings?.lastBirthdayRun ?? null,
       },
-      channel: channel
-        ? {
-            name: channel.name,
-            phone: channel.whatsapp?.displayPhoneNumber ?? null,
-          }
-        : null,
+      channel,
+      channels,
       audience: { ...audience, capped: false },
       weeklyCap: settings?.weeklyCap ?? 0,
       categories: withBuiltIns(settings?.categories),
       rolloutDefaults: settings?.rolloutDefaults ?? null,
     };
+  },
+});
+
+export const setChannel = mutation({
+  args: { workspaceId: v.id("workspaces"), channelId: v.id("channels") },
+  handler: async (ctx, args) => {
+    await requireArea(ctx, args.workspaceId, "marketing", "edit");
+    await chooseChannel(ctx, args.workspaceId, args.channelId);
   },
 });
 

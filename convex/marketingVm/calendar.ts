@@ -1,14 +1,18 @@
 import { v } from "convex/values";
 import { internalQuery } from "../_generated/server";
+import { internalMutation } from "../functions";
 import type { Id } from "../_generated/dataModel";
-import { sendingChannel } from "../marketing";
+import { channelChoice, chooseChannel } from "../marketing";
 
 const BILLING_SCAN = 8000;
+
+type ChannelSummary = { _id: Id<"channels">; name: string; phone: string | null };
 
 type OverviewInfo = {
   timezone: string;
   desk: { _id: Id<"agents">; botName: string } | null;
-  channel: { name: string; phone: string | null } | null;
+  channel: ChannelSummary | null;
+  channels: ChannelSummary[];
   filesBaseUrl: string | null;
 };
 
@@ -21,13 +25,21 @@ export const overviewInfo = internalQuery({
       .query("agents")
       .withIndex("by_workspace_kind", (q) => q.eq("workspaceId", args.workspaceId).eq("kind", "marketing"))
       .first();
-    const channel = await sendingChannel(ctx, args.workspaceId);
+    const { channel, channels } = await channelChoice(ctx, args.workspaceId);
     return {
       timezone: workspace.timezone,
       desk: desk ? { _id: desk._id, botName: desk.botName } : null,
-      channel: channel ? { name: channel.name, phone: channel.whatsapp?.displayPhoneNumber ?? null } : null,
+      channel,
+      channels,
       filesBaseUrl: process.env.R2_PUBLIC_URL ?? null,
     };
+  },
+});
+
+export const setChannel = internalMutation({
+  args: { workspaceId: v.id("workspaces"), channelId: v.id("channels") },
+  handler: async (ctx, args) => {
+    await chooseChannel(ctx, args.workspaceId, args.channelId);
   },
 });
 

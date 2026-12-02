@@ -21,6 +21,7 @@ export const VM_FUNCTIONS: ReadonlySet<string> = new Set([
   "marketing:saveSettings",
   "marketing:saveAudienceSettings",
   "marketing:saveRolloutDefaults",
+  "marketing:setChannel",
   "marketingOverview:summary",
 
   "marketingBroadcasts:list",

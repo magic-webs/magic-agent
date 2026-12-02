@@ -89,6 +89,7 @@ export function StorageMeter({
 }) {
   const [hot, setHot] = useState<StorageKind | null>(null);
   const order = [...bands].sort((a, b) => b.bytes - a.bytes);
+  const filled = order.filter((band) => band.bytes > 0);
   const used = bands.reduce((sum, band) => sum + band.bytes, 0);
   const hotBand = hot ? bands.find((band) => band.kind === hot) : undefined;
   const target = hotBand ? hotBand.bytes : used;
@@ -129,7 +130,7 @@ export function StorageMeter({
       </div>
       {style === "Bar" ? (
         <div className="stg-bar" aria-hidden="true">
-          {order.map((band, n) => (
+          {filled.map((band, n) => (
             <i
               key={band.kind}
               className="stg-seg"
@@ -141,7 +142,7 @@ export function StorageMeter({
           ))}
           <i
             className="stg-seg stg-seg-room"
-            style={{ flexGrow: Math.max(0, capBytes - used), ...corners(false, true) }}
+            style={{ flexGrow: Math.max(0, capBytes - used), ...corners(filled.length === 0, true) }}
             data-dim={hot !== null || undefined}
             onPointerEnter={() => setHot(null)}
           />

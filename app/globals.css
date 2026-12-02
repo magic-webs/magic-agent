@@ -726,6 +726,28 @@
 @theme {
   --animate-aurora: aurora 18s ease-in-out infinite alternate;
   --animate-petal: petal 1.2s ease-in-out infinite;
+  --animate-strike: strike 480ms cubic-bezier(0.23, 1, 0.32, 1) 250ms both;
+  --animate-save-in: save-in 320ms cubic-bezier(0.23, 1, 0.32, 1) 560ms both;
+
+  @keyframes strike {
+    from {
+      transform: scaleX(0);
+    }
+    to {
+      transform: scaleX(1);
+    }
+  }
+
+  @keyframes save-in {
+    from {
+      opacity: 0;
+      transform: translateY(2px) scale(0.92);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
 
   @keyframes aurora {
     0% {

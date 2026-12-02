@@ -165,17 +165,70 @@ export function StrikePrice({
   return (
     <span className={cn("inline-flex items-baseline gap-1.5", className)}>
       {listMicros > priceMicros ? (
-        <span
-          className={cn(
-            "text-muted-foreground text-[0.8em] font-normal line-through",
-            listClassName
-          )}
-        >
-          {money(listMicros)}
-        </span>
+        <ListPrice micros={listMicros} money={money} className={cn("text-[0.8em]", listClassName)} />
       ) : null}
       <span>{money(priceMicros)}</span>
     </span>
+  );
+}
+
+/** A list price with a line drawn through it, left to right, once it appears. */
+export function ListPrice({
+  micros,
+  money,
+  animate = false,
+  className,
+}: {
+  micros: number;
+  money: (micros: number) => string;
+  animate?: boolean;
+  className?: string;
+}) {
+  if (!animate) {
+    return (
+      <span className={cn("font-normal text-muted-foreground line-through", className)}>
+        {money(micros)}
+      </span>
+    );
+  }
+  return (
+    <span className={cn("relative inline-block font-normal text-muted-foreground", className)}>
+      {money(micros)}
+      <span
+        aria-hidden
+        className="absolute inset-x-[-2px] top-1/2 h-[1.5px] origin-left -translate-y-1/2 rounded-full bg-current animate-strike motion-reduce:animate-none"
+      />
+      <span className="sr-only"> (was)</span>
+    </span>
+  );
+}
+
+/** What a discount takes off, as a percentage, or null when there is none. */
+export function SaveBadge({
+  priceMicros,
+  listMicros,
+  animate = false,
+  className,
+}: {
+  priceMicros: number;
+  listMicros: number;
+  animate?: boolean;
+  className?: string;
+}) {
+  if (listMicros <= priceMicros || listMicros <= 0) return null;
+  const percent = Math.round(((listMicros - priceMicros) / listMicros) * 100);
+  if (percent < 1) return null;
+  return (
+    <Badge
+      variant="secondary"
+      className={cn(
+        "bg-emerald-500/10 font-semibold text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300",
+        animate && "animate-save-in motion-reduce:animate-none",
+        className
+      )}
+    >
+      Save {percent}%
+    </Badge>
   );
 }
 

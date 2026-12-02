@@ -30,10 +30,13 @@ import { CheckoutClosed, openCheckout } from "@/components/billing/checkout";
 import {
   AccessBadge,
   IncludedAgents,
+  ListPrice,
   PlanFeatures,
+  SaveBadge,
   StrikePrice,
   daysFrom,
   formatDay,
+  moneyIn,
   subscriptionLabel,
   useMoney,
 } from "@/components/billing/plan-bits";
@@ -91,6 +94,7 @@ import {
   PlusSignIcon,
   RoboticIcon,
   RotateClockwiseIcon,
+  Tick02Icon,
   UserGroupIcon,
   UserIcon,
 } from "@hugeicons/core-free-icons";
@@ -889,6 +893,13 @@ function PlanPicker({ data }: { data: Enabled }) {
     }
   };
 
+  const planMoney = moneyIn(data.pricing.currency);
+  const discounted = plans.some(
+    (plan) =>
+      (plan.perAgent?.aiListMicros ?? plan.listPriceMicros) >
+      (plan.perAgent?.aiMicros ?? plan.priceMicros)
+  );
+
   return (
     <Card>
       <CardHeader>
@@ -903,6 +914,8 @@ function PlanPicker({ data }: { data: Enabled }) {
           {plans.map((plan) => {
             const selected = plan._id === chosen._id;
             const isCurrent = live !== null && plan._id === current?._id;
+            const price = plan.perAgent?.aiMicros ?? plan.priceMicros;
+            const list = plan.perAgent?.aiListMicros ?? plan.listPriceMicros;
             return (
               // The plan's name is the radio, stretched over the whole card,
               // so the agents box can sit above it and open on its own. Each
@@ -911,19 +924,33 @@ function PlanPicker({ data }: { data: Enabled }) {
               <div
                 key={plan._id}
                 className={cn(
-                  "relative row-span-3 grid min-w-0 grid-rows-subgrid gap-4 rounded-xl border bg-card p-5 transition-colors hover:bg-muted/30 has-[[role=radio]:focus-visible]:ring-3 has-[[role=radio]:focus-visible]:ring-ring/50",
+                  "relative row-span-3 grid min-w-0 grid-rows-subgrid gap-5 rounded-2xl border bg-card p-5 shadow-xs transition-[border-color,background-color,box-shadow] duration-200 ease-out hover:border-foreground/20 hover:shadow-md has-[[role=radio]:focus-visible]:ring-3 has-[[role=radio]:focus-visible]:ring-ring/50 sm:p-6",
+                  plan.highlighted && !selected && "border-primary/40",
                   selected &&
-                    "border-primary bg-primary/5 ring-1 ring-primary hover:bg-primary/5"
+                    "border-primary bg-primary/[0.04] shadow-md ring-1 ring-primary hover:border-primary"
                 )}
               >
-                <div className="flex flex-col gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
+                <span
+                  aria-hidden
+                  className={cn(
+                    "pointer-events-none absolute top-5 right-5 flex size-5 items-center justify-center rounded-full border-2 transition-colors duration-150 sm:top-6 sm:right-6",
+                    selected
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-muted-foreground/30"
+                  )}
+                >
+                  {selected ? (
+                    <HugeiconsIcon icon={Tick02Icon} strokeWidth={3} className="size-3" />
+                  ) : null}
+                </span>
+                <div className="flex flex-col gap-3">
+                  <div className="flex flex-wrap items-center gap-2 pr-8">
                     <button
                       type="button"
                       role="radio"
                       aria-checked={selected}
                       onClick={() => pick(plan)}
-                      className="cursor-pointer text-left font-heading text-lg font-semibold outline-none after:absolute after:inset-0 after:rounded-xl"
+                      className="cursor-pointer text-left font-heading text-lg font-semibold outline-none after:absolute after:inset-0 after:rounded-2xl"
                     >
                       {plan.name}
                     </button>
@@ -935,19 +962,25 @@ function PlanPicker({ data }: { data: Enabled }) {
                       <Badge variant="secondary">No longer on sale</Badge>
                     ) : null}
                   </div>
-                  <p className="flex flex-wrap items-baseline gap-x-1.5">
-                    <StrikePrice
-                      priceMicros={plan.perAgent?.aiMicros ?? plan.priceMicros}
-                      listMicros={plan.perAgent?.aiListMicros ?? plan.listPriceMicros}
-                      currency={data.pricing.currency}
-                      className="font-heading text-3xl font-semibold tracking-tight tabular-nums"
-                      listClassName="text-[0.6em]"
-                    />
-                    <span className="text-sm text-muted-foreground">
-                      {plan.perAgent ? "/ AI agent a month" : "/ month"}
-                      {taxed ? " + GST" : ""}
-                    </span>
-                  </p>
+                  <div className="flex flex-col gap-1">
+                    {list > price ? (
+                      <div className="flex h-5 items-center gap-2 text-sm tabular-nums">
+                        <ListPrice micros={list} money={planMoney} animate />
+                        <SaveBadge priceMicros={price} listMicros={list} animate />
+                      </div>
+                    ) : discounted ? (
+                      <div aria-hidden className="h-5" />
+                    ) : null}
+                    <p className="flex flex-wrap items-baseline gap-x-1.5">
+                      <span className="font-heading text-4xl font-semibold tracking-tight tabular-nums">
+                        {planMoney(price)}
+                      </span>
+                      <span className="text-sm text-muted-foreground">
+                        {plan.perAgent ? "/ AI agent a month" : "/ month"}
+                        {taxed ? " + GST" : ""}
+                      </span>
+                    </p>
+                  </div>
                   {plan.description ? (
                     <p className="text-sm text-muted-foreground">
                       {plan.description}

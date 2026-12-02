@@ -11,6 +11,7 @@ import { summarise, type Outbound } from "./lib/whatsappSend";
 import { billingCategory, parseTemplate, templateComponents, templatePreview } from "./lib/notifications";
 import { describeTemplate } from "./notifications";
 import { templateBlock } from "./lib/wallet";
+import { measureLater } from "./lib/storage";
 
 export const composedMessage = v.union(
   v.object({
@@ -324,6 +325,14 @@ export const sendManualRich = action({
     if (!result.ok) {
       return { ok: false, error: friendlySendError("whatsapp", result.error) };
     }
+
+    const sentKey =
+      args.message.kind === "media"
+        ? args.message.key
+        : args.message.kind === "template"
+          ? args.message.headerKey
+          : undefined;
+    if (sentKey) await measureLater(ctx, [{ workspaceId: context.workspaceId, key: sentKey }]);
 
     // The raw components are Meta's, not the transcript's.
     const shown = outbound.kind === "template" ? { ...outbound, components: undefined } : outbound;

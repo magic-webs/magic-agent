@@ -297,3 +297,10 @@ export const broadcastChannelStats = v.object({
 });
 
 export const emailFormat = v.union(v.literal("text"), v.literal("html"));
+
+export const mediaKind = v.union(
+  v.literal("images"),
+  v.literal("videos"),
+  v.literal("documents"),
+  v.literal("voice")
+);

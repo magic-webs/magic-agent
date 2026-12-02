@@ -17,6 +17,7 @@ import { useAccess } from "@/components/use-access";
 import { TwoFactorCard } from "@/components/two-factor-card";
 import { PasskeysCard } from "@/components/passkeys-card";
 import { McpConnectorCard } from "@/components/mcp-connector-card";
+import { StorageCard } from "@/components/storage-card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -200,6 +201,7 @@ export default function WorkspaceSettingsPage() {
               </>
             ) : null}
             <TabsTrigger value="theme">Theme</TabsTrigger>
+            <TabsTrigger value="storage">Storage</TabsTrigger>
             {isOwner ? <TabsTrigger value="danger">Danger zone</TabsTrigger> : null}
           </TabsList>
 
@@ -378,6 +380,9 @@ export default function WorkspaceSettingsPage() {
                 </p>
               </CardContent>
             </Card>
+          </TabsContent>
+          <TabsContent value="storage" className="flex flex-col gap-4">
+            <StorageCard workspaceId={workspace._id} />
           </TabsContent>
           <TabsContent value="danger">
             <Card>

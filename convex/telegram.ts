@@ -10,6 +10,7 @@ import { aiGateway, TRANSCRIPTION_MODEL } from "./lib/gateway";
 import { logHearing } from "./lib/speech";
 import { publicSiteUrl } from "./lib/publicUrl";
 import { friendlySendError } from "./lib/sendErrors";
+import { recordMedia } from "./lib/storage";
 import {
   botUrl,
   fileUrl,
@@ -271,6 +272,12 @@ async function readMedia(
   }
 
   const storageId = await ctx.storage.store(new Blob([file.data], { type: mimeType }));
+  await recordMedia(ctx, {
+    workspaceId,
+    key: storageId,
+    contentType: mimeType,
+    bytes: file.data.byteLength,
+  });
   const link = await ctx.storage.getUrl(storageId);
   const payload: Outbound | undefined = link
     ? {

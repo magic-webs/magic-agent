@@ -62,6 +62,7 @@ import {
   worthClassifying,
 } from "./lib/welcomeMenu";
 import { fileUrl, newFileKey, r2 } from "./lib/files";
+import { recordMedia } from "./lib/storage";
 import { summarise, type HeaderSpec, type Outbound } from "./lib/whatsappSend";
 import { sendOnChannel } from "./lib/channelSend";
 import { citedFirst, mergePassages } from "./lib/knowledgeCarry";
@@ -2923,6 +2924,7 @@ async function storeSpeech(
 ): Promise<string> {
   const { bytes, mediaType } = await toSpeech(text, voiceId);
   const key = await r2.store(ctx, bytes, { key: newFileKey("speech", workspaceId), type: mediaType });
+  await recordMedia(ctx, { workspaceId, key, contentType: mediaType, bytes: bytes.byteLength });
   return fileUrl(key);
 }
 

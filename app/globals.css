@@ -1086,3 +1086,115 @@
 @keyframes stb-pop {
   from { transform: translateY(0.18em); opacity: 0; filter: blur(2px); }
   to { transform: none; opacity: 1; filter: blur(0); }}
+
+.stg {
+  --fill-on: var(--card-foreground);
+  --fill-slab: var(--card);
+  --font-ui: var(--font-sans);
+  --signal: var(--ring);
+  --pane-edge: var(--border);
+  --stg-empty: color-mix(in srgb, var(--fill-on) 8%, var(--fill-slab));
+  --k-images: #3d7bff;
+  --k-videos: #d77bf2;
+  --k-documents: #ff7a1a;
+  --k-voice: #34c759;
+  width: 100%;
+  max-width: 420px;
+  box-sizing: border-box;
+  padding: 16px;
+  border-radius: 20px;
+  background: var(--fill-slab);
+  color: var(--fill-on);
+  box-shadow: 0 0 0 1px var(--pane-edge);
+  font-family: var(--font-ui);
+  user-select: none;
+  -webkit-user-select: none;}
+
+.stg[data-style="Field"] { width: 309px; }
+
+.stg[data-mono] {
+  --k-images: var(--fill-on);
+  --k-videos: color-mix(in srgb, var(--fill-on) 70%, var(--fill-slab));
+  --k-documents: color-mix(in srgb, var(--fill-on) 46%, var(--fill-slab));
+  --k-voice: color-mix(in srgb, var(--fill-on) 26%, var(--fill-slab));}
+
+.stg-head { display: flex; justify-content: space-between; align-items: center; }
+
+.stg-title { font-size: 16px; line-height: 20px; font-weight: 500; letter-spacing: -0.01em; }
+
+.stg-share { font-size: 13px; color: color-mix(in srgb, var(--fill-on) 52%, var(--fill-slab)); font-variant-numeric: tabular-nums; }
+
+.stg-figure { display: flex; align-items: baseline; gap: 6px; margin: 12px 0 16px; }
+
+/* proportional: tabular gives the 1 an 8's width */
+.stg-num { position: relative; font-size: 30px; line-height: 32px; font-weight: 500; font-variant-numeric: proportional-nums; }
+
+.stg-roll { display: flex; line-height: 1; }
+
+.stg-wheel { position: relative; display: inline-block; height: 1.15em; overflow: hidden; }
+
+.stg-digit { display: block; line-height: 1.15em; }
+
+.stg-sym { line-height: 1.15em; }
+
+.stg-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.stg-of { font-size: 13px; color: color-mix(in srgb, var(--fill-on) 52%, var(--fill-slab)); }
+
+.stg-bar { display: flex; gap: 3px; height: 40px; }
+
+.stg-seg {
+  display: block;
+  min-width: 3px;
+  flex-basis: 0;
+  border-radius: 6px;
+  transition: flex-grow 820ms cubic-bezier(0.65, 0, 0.2, 1), opacity 220ms ease;}
+
+.stg-seg-room { background: var(--stg-empty); }
+
+.stg-grid { display: grid; grid-auto-flow: column; justify-content: center; }
+
+.stg-dot {
+  display: block;
+  border-radius: 2px;
+  background: var(--stg-empty);
+  transition: background-color 260ms ease, opacity 220ms ease;}
+
+/* only fade: growing the lit dots eats the 3px gaps and the grid stops being even */
+.stg-seg[data-dim], .stg-dot[data-dim] { opacity: 0.22; }
+
+.stg-seg[data-kind="images"], .stg-dot[data-kind="images"], .stg-swatch[data-kind="images"] { background: var(--k-images); }
+
+.stg-seg[data-kind="videos"], .stg-dot[data-kind="videos"], .stg-swatch[data-kind="videos"] { background: var(--k-videos); }
+
+.stg-seg[data-kind="documents"], .stg-dot[data-kind="documents"], .stg-swatch[data-kind="documents"] { background: var(--k-documents); }
+
+.stg-seg[data-kind="voice"], .stg-dot[data-kind="voice"], .stg-swatch[data-kind="voice"] { background: var(--k-voice); }
+
+.stg-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 16px; }
+
+.stg-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--fill-on) 6%, var(--fill-slab));
+  color: var(--fill-on);
+  font: inherit;
+  font-size: 13px;
+  cursor: default;
+  transition: background-color 160ms ease, scale 260ms cubic-bezier(0.34, 1.56, 0.64, 1);}
+
+/* keyed to data-on, not :hover, so pointing at a band presses its chip too */
+.stg-chip[data-on] { background: color-mix(in srgb, var(--fill-on) 12%, var(--fill-slab)); scale: 0.975; }
+
+.stg-chip:focus-visible { outline: 2px solid var(--signal); outline-offset: 1px; }
+
+.stg-swatch { display: block; width: 8px; height: 8px; border-radius: 2px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .stg-seg, .stg-dot { transition-duration: 1ms; }
+}

@@ -5,11 +5,12 @@ import { action, type ActionCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { fileUrl, newFileKey, r2 } from "./lib/files";
+import { recordMedia } from "./lib/storage";
 import { isVoiceId } from "./lib/voices";
 import { toSpeech, toText } from "./lib/speech";
 
 type Spoken = { url: string; mediaType: string };
-type Stored = Spoken & { key: string };
+type Stored = Spoken & { key: string; bytes: number };
 
 async function synthesise(
   ctx: ActionCtx,
@@ -22,7 +23,7 @@ async function synthesise(
     key: newFileKey("speech", workspaceId),
     type: mediaType,
   });
-  return { url: fileUrl(key), mediaType, key };
+  return { url: fileUrl(key), mediaType, key, bytes: bytes.byteLength };
 }
 
 async function speakMessage(
@@ -37,6 +38,12 @@ async function speakMessage(
   if (message.audioKey) return { url: fileUrl(message.audioKey), mediaType: "audio/mpeg" };
   const spoken = await synthesise(ctx, message.workspaceId, message.text, message.voiceId);
   await ctx.runMutation(internal.voiceDb.saveAudio, { messageId, audioKey: spoken.key });
+  await recordMedia(ctx, {
+    workspaceId: message.workspaceId,
+    key: spoken.key,
+    contentType: spoken.mediaType,
+    bytes: spoken.bytes,
+  });
   return { url: spoken.url, mediaType: spoken.mediaType };
 }
 

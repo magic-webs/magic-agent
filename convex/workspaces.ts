@@ -638,6 +638,8 @@ async function deleteWorkspace(ctx: MutationCtx, workspaceId: Id<"workspaces">) 
     "webhookEvents",
     "pushInbox",
     "knowledgeGaps",
+    "mediaFiles",
+    "storageUsage",
   ] as const;
 
   for (const table of tables) {

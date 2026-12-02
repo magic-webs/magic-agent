@@ -5,6 +5,7 @@ import {
   chatScope,
   escalationDepartment,
   kvPair,
+  mediaKind,
   storedWorkspaceStage,
   workspaceArea,
 } from "./validators";
@@ -26,6 +27,24 @@ export const welcomeMenuShape = v.object({
 });
 
 export const workspacesTables = {
+  mediaFiles: defineTable({
+    workspaceId: v.id("workspaces"),
+    key: v.string(),
+    kind: mediaKind,
+    bytes: v.number(),
+  })
+    .index("by_key", ["key"])
+    .index("by_workspace", ["workspaceId"]),
+
+  storageUsage: defineTable({
+    workspaceId: v.id("workspaces"),
+    kind: mediaKind,
+    bytes: v.number(),
+    files: v.number(),
+  })
+    .index("by_workspace", ["workspaceId"])
+    .index("by_workspace_and_kind", ["workspaceId", "kind"]),
+
   workspaces: defineTable({
     marketingMirror: v.optional(v.boolean()),
     marketingOnVm: v.optional(v.boolean()),

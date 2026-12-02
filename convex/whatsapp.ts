@@ -9,6 +9,7 @@ import { internalAction, type ActionCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { newFileKey, r2 } from "./lib/files";
+import { recordMedia } from "./lib/storage";
 import {
   buildMessage,
   providerMessageId,
@@ -59,6 +60,7 @@ async function withAdImage(
     const bytes = new Uint8Array(await response.arrayBuffer());
     if (bytes.byteLength > MAX_IMAGE_BYTES) return referral;
     const imageKey = await r2.store(ctx, bytes, { key: newFileKey("inbox", workspaceId), type });
+    await recordMedia(ctx, { workspaceId, key: imageKey, contentType: type, bytes: bytes.byteLength });
     return { ...referral, imageKey };
   } catch (error) {
     console.error(

@@ -32,13 +32,13 @@ import {
 } from "@/components/ui/card";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { AnimatedLogo } from "@/components/animated-logo";
+import { GoogleLogo } from "@/components/brand-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
   Alert02Icon,
   ArrowRight02Icon,
   ComputerPhoneSyncIcon,
   FingerPrintIcon,
-  GoogleIcon,
   Logout01Icon,
   SecurityCheckIcon,
 } from "@hugeicons/core-free-icons";
@@ -518,7 +518,7 @@ function LoginForm() {
                   window.location.assign("/api/auth/google");
                 }}
               >
-                <HugeiconsIcon icon={GoogleIcon} strokeWidth={2} /> Continue with Google
+                <GoogleLogo /> Continue with Google
               </Button>
 
               <Separator />

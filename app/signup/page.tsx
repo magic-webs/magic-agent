@@ -23,6 +23,7 @@ import {
 } from "@/components/ui/card";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { AnimatedLogo } from "@/components/animated-logo";
+import { GoogleLogo } from "@/components/brand-icons";
 import {
   InputGroup,
   InputGroupAddon,
@@ -33,7 +34,6 @@ import { HugeiconsIcon } from "@hugeicons/react";
 import {
   Alert02Icon,
   ArrowRight02Icon,
-  GoogleIcon,
   SecurityCheckIcon,
   ViewIcon,
   ViewOffSlashIcon,
@@ -393,7 +393,7 @@ function SignUpForm() {
                   window.location.assign("/api/auth/google");
                 }}
               >
-                <HugeiconsIcon icon={GoogleIcon} strokeWidth={2} /> Continue with Google
+                <GoogleLogo /> Continue with Google
               </Button>
 
               <p className="text-xs text-muted-foreground">

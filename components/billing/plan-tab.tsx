@@ -894,11 +894,37 @@ function PlanPicker({ data }: { data: Enabled }) {
   };
 
   const planMoney = moneyIn(data.pricing.currency);
-  const discounted = plans.some(
-    (plan) =>
-      (plan.perAgent?.aiListMicros ?? plan.listPriceMicros) >
-      (plan.perAgent?.aiMicros ?? plan.priceMicros)
-  );
+  // What each card shows: the plan's price after this account's own
+  // discount, struck from its list price. A fixed amount comes off the
+  // month, not each agent, so a per-agent card shows it in the summary only.
+  const cardPrice = (plan: (typeof plans)[number]) => {
+    if (plan.perAgent) {
+      const percent = data.accountPricing.discountFixedMicros
+        ? 0
+        : Math.min(100, Math.max(0, data.accountPricing.discountPercent ?? 0));
+      const base = plan.perAgent.aiMicros;
+      return {
+        price: Math.round(base * (1 - percent / 100)),
+        list: Math.max(plan.perAgent.aiListMicros, base),
+        yours: percent > 0,
+      };
+    }
+    const priced = quote({
+      plan,
+      extraAgents: 0,
+      settings: data.pricing,
+      account: data.accountPricing,
+    });
+    return {
+      price: priced.planMicros,
+      list: priced.planListMicros,
+      yours: priced.discountMicros > 0,
+    };
+  };
+  const discounted = plans.some((plan) => {
+    const { price, list } = cardPrice(plan);
+    return list > price;
+  });
 
   return (
     <Card>
@@ -914,8 +940,7 @@ function PlanPicker({ data }: { data: Enabled }) {
           {plans.map((plan) => {
             const selected = plan._id === chosen._id;
             const isCurrent = live !== null && plan._id === current?._id;
-            const price = plan.perAgent?.aiMicros ?? plan.priceMicros;
-            const list = plan.perAgent?.aiListMicros ?? plan.listPriceMicros;
+            const { price, list, yours } = cardPrice(plan);
             return (
               // The plan's name is the radio, stretched over the whole card,
               // so the agents box can sit above it and open on its own. Each
@@ -964,9 +989,17 @@ function PlanPicker({ data }: { data: Enabled }) {
                   </div>
                   <div className="flex flex-col gap-1">
                     {list > price ? (
-                      <div className="flex h-5 items-center gap-2 text-sm tabular-nums">
+                      <div className="flex min-h-5 flex-wrap items-center gap-x-2 gap-y-1 text-sm tabular-nums">
                         <ListPrice micros={list} money={planMoney} animate />
                         <SaveBadge priceMicros={price} listMicros={list} animate />
+                        {yours ? (
+                          <Badge
+                            variant="outline"
+                            className="animate-save-in border-emerald-500/30 text-emerald-700 motion-reduce:animate-none dark:text-emerald-300"
+                          >
+                            Your discount
+                          </Badge>
+                        ) : null}
                       </div>
                     ) : discounted ? (
                       <div aria-hidden className="h-5" />

@@ -6,12 +6,16 @@ import { PlanTab } from "@/components/billing/plan-tab";
 import { WalletTab } from "@/components/billing/wallet-tab";
 import { SelectField } from "@/components/select-field";
 import { useAccess } from "@/components/use-access";
+import { useWorkspace } from "@/components/workspace-provider";
+import { useCachedQuery } from "@/lib/use-cached-query";
+import { api } from "@/convex/_generated/api";
 import type { WorkspaceArea } from "@/convex/lib/access";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
   ChartColumnIcon,
   Invoice01Icon,
+  ViewOffSlashIcon,
   Wallet01Icon,
 } from "@hugeicons/core-free-icons";
 
@@ -23,6 +27,24 @@ const TAB_AREA: Record<Tab, WorkspaceArea> = {
   wallet: "billing_wallet",
   usage: "billing_usage",
 };
+
+const TAB_LABEL: Record<Tab, string> = {
+  plan: "Plan",
+  wallet: "Wallet",
+  usage: "Message usage",
+};
+
+function HiddenMark({ shown }: { shown: boolean }) {
+  if (!shown) return null;
+  return (
+    <HugeiconsIcon
+      icon={ViewOffSlashIcon}
+      strokeWidth={2}
+      aria-label="Hidden from the customer"
+      className="text-muted-foreground"
+    />
+  );
+}
 
 const PERIODS = [
   { value: "7", label: "Last 7 days" },
@@ -39,7 +61,13 @@ export default function BillingPage() {
   const router = useRouter();
   const pathname = usePathname();
   const access = useAccess();
+  const workspace = useWorkspace();
+  const tabs = useCachedQuery(api.subscriptions.tabs, { workspaceId: workspace._id });
   const shown = TABS.filter((name) => access.canView(TAB_AREA[name]));
+  // Only the platform team sees a tab the customer does not.
+  const hiddenHere = TABS.filter(
+    (name) => shown.includes(name) && tabs?.hiddenFromCustomer.includes(name)
+  );
   const requested = params.get("tab");
   const tab: Tab | undefined =
     shown.find((name) => name === requested) ?? shown[0];
@@ -63,6 +91,15 @@ export default function BillingPage() {
         </h1>
       </header>
 
+      {!access.loading && hiddenHere.length > 0 ? (
+        <p className="flex items-center gap-2 text-sm text-muted-foreground">
+          <HugeiconsIcon icon={ViewOffSlashIcon} strokeWidth={2} className="size-4 shrink-0" />
+          {hiddenHere.map((name) => TAB_LABEL[name]).join(" and ")}{" "}
+          {hiddenHere.length === 1 ? "is" : "are"} hidden from this workspace&apos;s
+          people. You see {hiddenHere.length === 1 ? "it" : "them"} as the platform team.
+        </p>
+      ) : null}
+
       {access.loading ? null : !tab ? (
         <p className="text-sm text-muted-foreground">
           Your role does not open billing.
@@ -78,17 +115,20 @@ export default function BillingPage() {
               {shown.includes("plan") ? (
                 <TabsTrigger value="plan">
                   <HugeiconsIcon icon={Invoice01Icon} strokeWidth={2} /> Plan
+                  <HiddenMark shown={hiddenHere.includes("plan")} />
                 </TabsTrigger>
               ) : null}
               {shown.includes("wallet") ? (
                 <TabsTrigger value="wallet">
                   <HugeiconsIcon icon={Wallet01Icon} strokeWidth={2} /> Wallet
+                  <HiddenMark shown={hiddenHere.includes("wallet")} />
                 </TabsTrigger>
               ) : null}
               {shown.includes("usage") ? (
                 <TabsTrigger value="usage">
                   <HugeiconsIcon icon={ChartColumnIcon} strokeWidth={2} />{" "}
                   Message usage
+                  <HiddenMark shown={hiddenHere.includes("usage")} />
                 </TabsTrigger>
               ) : null}
             </TabsList>

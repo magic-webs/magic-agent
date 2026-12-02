@@ -159,7 +159,11 @@ export const tabs = query({
   args: { workspaceId: v.id("workspaces") },
   handler: async (ctx, args) => {
     const principal = await requireWorkspace(ctx, args.workspaceId);
-    return { hidden: await hiddenBillingTabs(ctx, principal, args.workspaceId) };
+    const account = await accountFor(ctx, args.workspaceId);
+    return {
+      hidden: await hiddenBillingTabs(ctx, principal, args.workspaceId),
+      hiddenFromCustomer: account?.hiddenBillingTabs ?? [],
+    };
   },
 });
 

@@ -13,11 +13,12 @@
 import type { Infer } from "convex/values";
 import type { Doc, Id, TableNames } from "../_generated/dataModel";
 import type { QueryCtx, MutationCtx } from "../_generated/server";
-import type { areaLevel, chatScope, workspaceArea } from "../schema/validators";
+import type { areaLevel, billingTab, chatScope, workspaceArea } from "../schema/validators";
 
 export type WorkspaceArea = Infer<typeof workspaceArea>;
 export type AreaLevel = Infer<typeof areaLevel>;
 export type ChatScope = Infer<typeof chatScope>;
+export type BillingTab = Infer<typeof billingTab>;
 
 export const AREAS: WorkspaceArea[] = [
   "dashboard",
@@ -38,6 +39,15 @@ export const AREAS: WorkspaceArea[] = [
 export const BILLING_AREAS: WorkspaceArea[] = ["billing_plan", "billing_wallet", "billing_usage"];
 
 const isBilling = (area: WorkspaceArea) => BILLING_AREAS.includes(area);
+
+export const BILLING_TABS: BillingTab[] = ["plan", "wallet", "usage"];
+
+/** The billing tab an area is, for the tabs an administrator hides from a workspace. */
+export const TAB_OF_AREA: Partial<Record<WorkspaceArea, BillingTab>> = {
+  billing_plan: "plan",
+  billing_wallet: "wallet",
+  billing_usage: "usage",
+};
 
 export type Access = {
   /** No role: everything a human agent's login has always opened. */

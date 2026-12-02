@@ -8,6 +8,7 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { useHourBucket } from "@/components/use-now";
 import { useSession } from "@/components/use-session";
+import { useAccess } from "@/components/use-access";
 import { daysFrom, formatDay, useMoney } from "@/components/billing/plan-bits";
 import { Button } from "@/components/ui/button";
 import {
@@ -54,6 +55,7 @@ export function PlanGate({
   const now = useHourBucket();
   const pathname = usePathname();
   const session = useSession();
+  const { canView } = useAccess(workspaceId);
   const status = useCachedQuery(api.subscriptions.access, { workspaceId, now });
   const { money } = useMoney(workspaceId);
 
@@ -77,22 +79,28 @@ export function PlanGate({
             <EmptyDescription>
               Your agents are still answering customers. The dashboard opens
               again as soon as a plan is active
-              {isMember
-                ? " — ask whoever manages the account to renew it."
-                : "."}
+              {!canView("billing_plan")
+                ? ". Get in touch with us to renew it."
+                : isMember
+                  ? " — ask whoever manages the account to renew it."
+                  : "."}
             </EmptyDescription>
           </EmptyHeader>
-          <EmptyContent>
-            <Button nativeButton={false} render={<Link href={billing} />}>
-              {isMember ? "See the plan" : "Choose a plan"}
-            </Button>
-          </EmptyContent>
+          {canView("billing_plan") ? (
+            <EmptyContent>
+              <Button nativeButton={false} render={<Link href={billing} />}>
+                {isMember ? "See the plan" : "Choose a plan"}
+              </Button>
+            </EmptyContent>
+          ) : null}
         </Empty>
       </div>
     );
   }
 
-  const banner = bannerFor(status, now, isAdmin, money);
+  const found = bannerFor(status, now, isAdmin, money);
+  const banner = found?.wallet && !canView("billing_wallet") ? null : found;
+  const linked = banner && canView(banner.wallet ? "billing_wallet" : "billing_plan");
   return (
     <>
       {banner ? (
@@ -111,7 +119,7 @@ export function PlanGate({
             <HugeiconsIcon icon={Alert02Icon} strokeWidth={2} className="size-4 shrink-0" />
           )}
           <span className="min-w-0 flex-1">{banner.text}</span>
-          {onBilling ? null : (
+          {onBilling || !linked ? null : (
             <Link
               href={banner.wallet ? `${billing}?tab=wallet` : billing}
               className="shrink-0 font-medium underline underline-offset-2"

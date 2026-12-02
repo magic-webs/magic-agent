@@ -8,6 +8,7 @@ import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import { useSession } from "@/components/use-session";
 import type { Id } from "@/convex/_generated/dataModel";
+import type { BillingTab } from "@/convex/lib/access";
 import { toMicros } from "@/convex/lib/billing";
 import {
   agentsNeeded,
@@ -1211,6 +1212,138 @@ function WalletSection({ account }: { account: AccountRow }) {
   );
 }
 
+const PAYMENT_CHOICES: Array<{ value: "any" | "wallet" | "razorpay"; label: string }> = [
+  { value: "any", label: "Customer chooses" },
+  { value: "wallet", label: "Wallet only" },
+  { value: "razorpay", label: "Card or UPI autopay only" },
+];
+
+const TAB_CHOICES: Array<{ value: BillingTab; label: string; hint: string }> = [
+  { value: "plan", label: "Plan", hint: "Their plan, renewal and billing details" },
+  { value: "wallet", label: "Wallet", hint: "Balance, top-ups and auto-recharge" },
+  { value: "usage", label: "Message usage", hint: "What each message cost" },
+];
+
+function CustomerBillingSection({ account }: { account: AccountRow }) {
+  const update = useMutation(api.subscriptions.adminUpdateAccount);
+  const [busy, run] = useRun();
+  const [payment, setPayment] = useState<"any" | "wallet" | "razorpay">(
+    account.planPayment ?? "any"
+  );
+  const [hidden, setHidden] = useState<BillingTab[]>(account.hiddenBillingTabs);
+
+  const sameTabs =
+    hidden.length === account.hiddenBillingTabs.length &&
+    hidden.every((tab) => account.hiddenBillingTabs.includes(tab));
+  const dirty = payment !== (account.planPayment ?? "any") || !sameTabs;
+  const live =
+    account.subscription && STANDING.has(account.subscription.status)
+      ? account.subscription
+      : null;
+  const mismatch =
+    live !== null && payment !== "any" && live.source !== payment;
+
+  const save = () =>
+    void run("Could not save customer billing", async () => {
+      await update({
+        workspaceId: account.workspaceId,
+        planPayment: payment === "any" ? null : payment,
+        hiddenBillingTabs: hidden,
+      });
+      return {
+        title: "Customer billing saved",
+        description:
+          hidden.length === TAB_CHOICES.length
+            ? `${account.name} no longer sees Billing.`
+            : undefined,
+      };
+    });
+
+  return (
+    <Section
+      title="Customer billing"
+      description="How this account pays for its plan, and which billing tabs its people see. The platform team always sees every tab."
+    >
+      <Field
+        id="manage-plan-payment"
+        label="Plan payment"
+        hint={
+          live
+            ? `The current plan pays ${live.source === "wallet" ? "from the wallet" : "by card or UPI autopay"}.`
+            : undefined
+        }
+      >
+        <ToggleGroup
+          id="manage-plan-payment"
+          value={[payment]}
+          onValueChange={(value) => {
+            const next = value[0] as typeof payment | undefined;
+            if (next) setPayment(next);
+          }}
+          variant="outline"
+          size="sm"
+          className="flex-wrap"
+        >
+          {PAYMENT_CHOICES.map((choice) => (
+            <ToggleGroupItem key={choice.value} value={choice.value}>
+              {choice.label}
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
+      </Field>
+      {mismatch && live ? (
+        <Note tone="warn">
+          The plan running now keeps renewing{" "}
+          {live.source === "wallet" ? "from the wallet" : "by autopay"} until it
+          is changed. The company can switch it from its Plan tab, or cancel it
+          below.
+        </Note>
+      ) : null}
+      <div className="flex flex-col gap-1.5">
+        <Label>Billing tabs shown</Label>
+        <div className="flex flex-col divide-y rounded-md border">
+          {TAB_CHOICES.map((choice) => (
+            <div
+              key={choice.value}
+              className="flex items-center justify-between gap-3 p-3"
+            >
+              <Label
+                htmlFor={`manage-tab-${choice.value}`}
+                className="flex flex-col items-start gap-0.5 font-normal"
+              >
+                {choice.label}
+                <span className="text-xs text-muted-foreground">
+                  {choice.hint}
+                </span>
+              </Label>
+              <Switch
+                id={`manage-tab-${choice.value}`}
+                checked={!hidden.includes(choice.value)}
+                onCheckedChange={(shown) =>
+                  setHidden((current) =>
+                    shown
+                      ? current.filter((tab) => tab !== choice.value)
+                      : [...current, choice.value]
+                  )
+                }
+              />
+            </div>
+          ))}
+        </div>
+      </div>
+      {hidden.includes("plan") ? (
+        <Note>
+          With Plan hidden, the company still sees when its dashboard is about
+          to lock, but has no way to pay from it — arrange payment with them.
+        </Note>
+      ) : null}
+      <SaveButton busy={busy} disabled={!dirty} onClick={save}>
+        Save customer billing
+      </SaveButton>
+    </Section>
+  );
+}
+
 function NoteSection({ account }: { account: AccountRow }) {
   const update = useMutation(api.subscriptions.adminUpdateAccount);
   const [busy, run] = useRun();
@@ -1285,6 +1418,7 @@ function ManageBody({
         <PricingSection account={account} />
         <TrialSection account={account} now={now} />
         <ArrangementSection account={account} now={now} />
+        <CustomerBillingSection account={account} />
         {account.subscription ? (
           <SubscriptionSection account={account} now={now} />
         ) : null}

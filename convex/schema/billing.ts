@@ -1,6 +1,6 @@
 import { defineTable } from "convex/server";
 import { v } from "convex/values";
-import { channelType, messageCategory } from "./validators";
+import { billingTab, channelType, messageCategory, planPayment } from "./validators";
 
 const usageSource = v.union(
   v.literal("chat"),
@@ -143,6 +143,8 @@ export const billingTables = {
     discountFixedMicros: v.optional(v.number()),
     extraAgentPriceMicros: v.optional(v.number()),
     adminNote: v.optional(v.string()),
+    planPayment: v.optional(planPayment),
+    hiddenBillingTabs: v.optional(v.array(billingTab)),
     subscriptionId: v.optional(v.id("billingSubscriptions")),
     pendingSubscriptionId: v.optional(v.id("billingSubscriptions")),
     razorpayCustomerId: v.optional(v.string()),

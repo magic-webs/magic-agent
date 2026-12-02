@@ -722,9 +722,10 @@ function PlanPicker({ data }: { data: Enabled }) {
   const { plans, plan: current, subscription, account, used } = data;
   const live =
     subscription && LIVE.has(subscription.status) ? subscription : null;
-  const [payWith, setPayWith] = useState<"wallet" | "razorpay">(
+  const [chosenPayment, setPayWith] = useState<"wallet" | "razorpay">(
     live?.source ?? (data.walletMicros > 0 ? "wallet" : "razorpay")
   );
+  const payWith = data.planPayment ?? chosenPayment;
 
   // Enough extras to keep everything that is live now, and never fewer than
   // the account already pays for — a smaller plan should not strand anyone.
@@ -1108,6 +1109,15 @@ function PlanPicker({ data }: { data: Enabled }) {
               </div>
             </dl>
 
+            {data.planPayment ? (
+              <p className="text-xs text-muted-foreground">
+                Plans on this account are paid{" "}
+                {data.planPayment === "wallet"
+                  ? "from the wallet"
+                  : "by card or UPI autopay"}
+                .
+              </p>
+            ) : (
             <div className="flex flex-col gap-1.5">
               <p className="text-xs tracking-wide text-muted-foreground uppercase">
                 Pay with
@@ -1126,6 +1136,7 @@ function PlanPicker({ data }: { data: Enabled }) {
                 <ToggleGroupItem value="razorpay">Card or UPI autopay</ToggleGroupItem>
               </ToggleGroup>
             </div>
+            )}
 
             <Button
               size="lg"

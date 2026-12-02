@@ -361,7 +361,6 @@ export default function WorkspaceLayout({
   const pathname = usePathname();
   const currentView = useSearchParams().get("view");
   const session = useSession();
-  const access = useAccess();
   const router = useRouter();
   // A company may only ever load its own workspace; skip the query rather than
   // firing one the server will refuse.
@@ -374,6 +373,7 @@ export default function WorkspaceLayout({
     api.workspaces.getBySlug,
     allowed ? { slug } : "skip"
   );
+  const access = useAccess(workspace?._id);
 
   // Every record book the workspace keeps, as its own row under Leads. A book
   // is a shelf this company invented — Memberships, Site visits — so the only

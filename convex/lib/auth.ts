@@ -17,7 +17,9 @@ import {
   allows,
   FULL_ACCESS,
   seesConversation,
+  TAB_OF_AREA,
   type Access,
+  type BillingTab,
   type WorkspaceArea,
 } from "./access";
 
@@ -370,7 +372,25 @@ export async function requireArea(
         : "Your role can only view this area."
     );
   }
+  const tab = TAB_OF_AREA[area];
+  if (tab && (await hiddenBillingTabs(ctx, principal, workspaceId)).includes(tab)) {
+    throw new AuthError("This part of billing is not shown for this workspace.");
+  }
   return principal;
+}
+
+/** The billing tabs the platform team hides from this workspace. Never hidden from the platform team. */
+export async function hiddenBillingTabs(
+  ctx: Ctx,
+  principal: Principal,
+  workspaceId: Id<"workspaces">
+): Promise<BillingTab[]> {
+  if (principal.role === "admin") return [];
+  const account = await ctx.db
+    .query("billingAccounts")
+    .withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId))
+    .first();
+  return account?.hiddenBillingTabs ?? [];
 }
 
 /** A role-limited action: assigning to others, deleting chats, exporting. */

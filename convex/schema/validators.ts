@@ -159,6 +159,10 @@ export const workspaceArea = v.union(
 
 export const areaLevel = v.union(v.literal("none"), v.literal("view"), v.literal("edit"));
 
+export const billingTab = v.union(v.literal("plan"), v.literal("wallet"), v.literal("usage"));
+
+export const planPayment = v.union(v.literal("wallet"), v.literal("razorpay"));
+
 /** Which conversations a human agent's role shows them. */
 export const chatScope = v.union(
   v.literal("all"),

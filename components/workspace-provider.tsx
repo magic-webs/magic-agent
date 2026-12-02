@@ -26,6 +26,11 @@ export function WorkspaceProvider({
   );
 }
 
+/** The workspace when below a workspace route, or null. */
+export function useOptionalWorkspace(): Workspace | null {
+  return useContext(WorkspaceContext);
+}
+
 // Only usable below app/w/[slug]/layout.tsx, which guarantees the workspace loaded.
 export function useWorkspace(): Workspace {
   const workspace = useContext(WorkspaceContext);

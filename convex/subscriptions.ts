@@ -23,6 +23,7 @@ import {
   requireScopedWorkspace,
   requireArea,
   requireWorkspace,
+  hiddenBillingTabs,
   accessOf as roleAccessOf,
 } from "./lib/auth";
 import { allows } from "./lib/access";
@@ -59,6 +60,7 @@ import {
 } from "./lib/plans";
 import { walletFor } from "./lib/wallet";
 import { agentCounts } from "./schema/billing";
+import { billingTab, planPayment } from "./schema/validators";
 
 const LIVE = new Set(["authenticated", "active"]);
 /** Statuses in which Razorpay may still take a payment. */
@@ -152,6 +154,15 @@ export const access = query({
   },
 });
 
+/** The billing tabs this workspace's people see. */
+export const tabs = query({
+  args: { workspaceId: v.id("workspaces") },
+  handler: async (ctx, args) => {
+    const principal = await requireWorkspace(ctx, args.workspaceId);
+    return { hidden: await hiddenBillingTabs(ctx, principal, args.workspaceId) };
+  },
+});
+
 /** The Plan tab: where the account stands, and everything the picker needs. */
 export const overview = query({
   args: { workspaceId: v.id("workspaces"), now: v.number() },
@@ -214,6 +225,7 @@ export const overview = query({
         billingState: account?.billingState ?? "",
       },
       accountPricing: pricing,
+      planPayment: account?.planPayment ?? null,
       subscription: subscriptionView(subscription),
       walletMicros: wallet?.balanceMicros ?? 0,
       pending:
@@ -425,6 +437,8 @@ export const adminAccounts = query({
               : (account?.trialEndsAt ?? null),
           manualPaidThrough: account?.manualPaidThrough ?? null,
           adminNote: account?.adminNote ?? "",
+          planPayment: account?.planPayment ?? null,
+          hiddenBillingTabs: account?.hiddenBillingTabs ?? [],
           subscription: subscriptionView(subscription),
           // What it is charged: the live subscription's fixed amount, or what
           // it would be charged at today's prices.
@@ -476,6 +490,8 @@ export const adminUpdateAccount = mutation({
     extraAgentPrice: v.optional(v.union(v.number(), v.null())),
     adminNote: v.optional(v.string()),
     currency: v.optional(v.string()),
+    planPayment: v.optional(v.union(planPayment, v.null())),
+    hiddenBillingTabs: v.optional(v.array(billingTab)),
   },
   handler: async (ctx, args) => {
     await requireScopedWorkspace(ctx, "subscriptions", args.workspaceId, "modify");
@@ -615,6 +631,13 @@ export const adminUpdateAccount = mutation({
     if (args.adminNote !== undefined) {
       patch.adminNote = args.adminNote.trim() || undefined;
     }
+    if (args.planPayment !== undefined) {
+      patch.planPayment = args.planPayment ?? undefined;
+    }
+    if (args.hiddenBillingTabs !== undefined) {
+      const hidden = [...new Set(args.hiddenBillingTabs)];
+      patch.hiddenBillingTabs = hidden.length > 0 ? hidden : undefined;
+    }
     await ctx.db.patch("billingAccounts", account._id, patch);
     return null;
   },
@@ -641,6 +664,13 @@ export async function checkoutTerms(
   const standing = await standingOf(ctx, workspace, args.now);
   const { settings, account, subscription } = standing;
   if (!settings) throw new ConvexError("Billing is not switched on yet.");
+  if (account?.planPayment && account.planPayment !== args.source) {
+    throw new ConvexError(
+      account.planPayment === "wallet"
+        ? "Plans on this account are paid from the wallet."
+        : "Plans on this account are paid by card or UPI autopay, not from the wallet."
+    );
+  }
 
   // A hidden plan is still sold to whoever is on it — by choice, or as the
   // plan their trial runs on.

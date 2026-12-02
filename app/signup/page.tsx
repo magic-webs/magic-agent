@@ -33,6 +33,7 @@ import { HugeiconsIcon } from "@hugeicons/react";
 import {
   Alert02Icon,
   ArrowRight02Icon,
+  GoogleIcon,
   SecurityCheckIcon,
   ViewIcon,
   ViewOffSlashIcon,
@@ -52,8 +53,11 @@ class SignUpError extends Error {
   }
 }
 
-async function post(payload: Record<string, string | undefined>): Promise<Reply> {
-  const response = await fetch("/api/auth/signup", {
+async function post(
+  payload: Record<string, string | undefined>,
+  path = "/api/auth/signup"
+): Promise<Reply> {
+  const response = await fetch(path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -89,8 +93,76 @@ function Field({
   );
 }
 
+function SocialSignUpForm({ email, initialName }: { email: string; initialName: string }) {
+  const [name, setName] = useState(initialName);
+  const [businessName, setBusinessName] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const ready = name.trim() && businessName.trim() && !busy;
+
+  const submit = async () => {
+    if (!ready) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const reply = await post({ name, businessName, ...browserRegion() }, "/api/auth/social");
+      window.location.assign(reply.redirectTo ?? "/");
+    } catch (caught) {
+      if (caught instanceof SignUpError && caught.restart) {
+        window.location.assign(`/login?error=${encodeURIComponent(caught.message)}`);
+        return;
+      }
+      setError(caught instanceof Error ? caught.message : String(caught));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <CardHeader>
+        <CardTitle>Name your business</CardTitle>
+        <CardDescription>
+          Signing up as <span className="font-medium text-foreground">{email}</span>.
+          Your agent will introduce itself under this name.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3">
+        {error ? (
+          <Alert variant="destructive">
+            <HugeiconsIcon icon={Alert02Icon} strokeWidth={2} />
+            <AlertTitle>Could not sign up</AlertTitle>
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
+        ) : null}
+        <Field
+          id="social-name"
+          label="Your name"
+          autoComplete="name"
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+        />
+        <Field
+          id="social-business"
+          label="Business name"
+          autoComplete="organization"
+          autoFocus
+          value={businessName}
+          onChange={(event) => setBusinessName(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") void submit();
+          }}
+        />
+        <Button onClick={() => void submit()} disabled={!ready}>
+          {busy ? <Spinner /> : <HugeiconsIcon icon={SecurityCheckIcon} strokeWidth={2} />} Create my workspace
+        </Button>
+      </CardContent>
+    </>
+  );
+}
+
 function SignUpForm() {
   const params = useSearchParams();
+  const social = params.get("social") === "google" ? params.get("email") : null;
   const [form, setForm] = useState({
     name: "",
     businessName: "",
@@ -159,7 +231,9 @@ function SignUpForm() {
       </Link>
 
       <Card className="w-full max-w-sm">
-        {sentTo ? (
+        {social ? (
+          <SocialSignUpForm email={social} initialName={params.get("name") ?? ""} />
+        ) : sentTo ? (
           <>
             <CardHeader>
               <CardTitle>Check your email</CardTitle>
@@ -309,6 +383,17 @@ function SignUpForm() {
 
               <Button onClick={start} disabled={busy || !ready}>
                 {busy ? <Spinner /> : <HugeiconsIcon icon={ArrowRight02Icon} strokeWidth={2} />} Continue
+              </Button>
+
+              <Button
+                variant="outline"
+                disabled={busy}
+                onClick={() => {
+                  setBusy(true);
+                  window.location.assign("/api/auth/google");
+                }}
+              >
+                <HugeiconsIcon icon={GoogleIcon} strokeWidth={2} /> Continue with Google
               </Button>
 
               <p className="text-xs text-muted-foreground">

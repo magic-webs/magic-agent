@@ -1,6 +1,12 @@
 "use node";
 
-import { createHmac, randomInt } from "node:crypto";
+import {
+  createHmac,
+  createPublicKey,
+  randomInt,
+  verify as verifySignature,
+  type JsonWebKey as NodeJsonWebKey,
+} from "node:crypto";
 import {
   generateAuthenticationOptions,
   generateRegistrationOptions,
@@ -1899,6 +1905,298 @@ export const finishSignUp = action({
 });
 
 // ---------------------------------------------------------------------------
+// Google and Apple
+// ---------------------------------------------------------------------------
+
+const SOCIAL_TTL_MS = 10 * 60 * 1000;
+const APP_RETURN_URL = "magicagentapp://sign-in";
+const socialClient = v.union(v.literal("web"), v.literal("app"));
+type SocialClient = "web" | "app";
+
+type SocialOutcome =
+  | LoginOutcome
+  | { status: "signUp"; challenge: string; email: string; name: string };
+
+const SOCIAL_EXPIRED = "This sign-in has expired. Try again.";
+
+function googleSignInRedirectUri(): string {
+  return `${publicSiteUrl()}/sign-in/google/callback`;
+}
+
+function socialReturnUrl(client: SocialClient | undefined, query: Record<string, string>): string {
+  const base = client === "app" ? APP_RETURN_URL : `${publicSiteUrl()}/api/auth/social`;
+  return `${base}?${new URLSearchParams(query).toString()}`;
+}
+
+function jwtPart(part: string): Record<string, unknown> {
+  return JSON.parse(Buffer.from(part, "base64url").toString("utf8"));
+}
+
+async function signInPrincipal(
+  ctx: ActionCtx,
+  principal: LoginPrincipal,
+  source: SocialClient,
+  device: string | undefined
+): Promise<LoginOutcome> {
+  const profile = await profileOf(ctx, principal);
+  const protectedLogin = await ctx.runQuery(internal.authDb.twoFactorForPrincipal, {
+    principal: keyOf(principal),
+  });
+  if (protectedLogin) {
+    const challenge = await createChallenge(ctx, principal, "twoFactor", source, device);
+    return { status: "twoFactor", ...challenge };
+  }
+  return await finishSignIn(ctx, principal, profile, source, device);
+}
+
+async function socialOutcome(
+  ctx: ActionCtx,
+  found: {
+    provider: "google" | "apple";
+    client: SocialClient;
+    email: string;
+    name: string;
+    device?: string;
+  }
+): Promise<SocialOutcome> {
+  const principal: LoginPrincipal | null = await ctx.runQuery(
+    internal.socialSignIn.accountByEmail,
+    { email: found.email }
+  );
+  if (principal) return await signInPrincipal(ctx, principal, found.client, found.device);
+
+  const challenge = randomToken(32);
+  await ctx.runMutation(internal.socialSignIn.put, {
+    tokenHash: await sha256Hex(challenge),
+    stage: "signUp",
+    provider: found.provider,
+    client: found.client,
+    email: found.email,
+    name: found.name,
+    device: found.device,
+    expiresAt: Date.now() + SOCIAL_TTL_MS,
+  });
+  return { status: "signUp", challenge, email: found.email, name: found.name };
+}
+
+export const startGoogleSignIn = action({
+  args: { client: socialClient, device: v.optional(v.string()) },
+  handler: async (ctx, args): Promise<{ url: string; verifier: string }> => {
+    const clientId = process.env.GOOGLE_CLIENT_ID;
+    if (!clientId || !process.env.GOOGLE_CLIENT_SECRET) {
+      throw new ConvexError("Google sign-in is not available right now.");
+    }
+    const state = randomToken(32);
+    const verifier = randomToken(32);
+    await ctx.runMutation(internal.socialSignIn.put, {
+      tokenHash: await sha256Hex(state),
+      stage: "state",
+      provider: "google",
+      client: args.client,
+      verifierHash: await sha256Hex(verifier),
+      device: cleanDevice(args.device),
+      expiresAt: Date.now() + SOCIAL_TTL_MS,
+    });
+    const params = new URLSearchParams({
+      client_id: clientId,
+      redirect_uri: googleSignInRedirectUri(),
+      response_type: "code",
+      scope: "openid email profile",
+      prompt: "select_account",
+      state,
+    });
+    return {
+      url: `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`,
+      verifier,
+    };
+  },
+});
+
+export const completeGoogleCallback = internalAction({
+  args: { state: v.string(), code: v.optional(v.string()), error: v.optional(v.string()) },
+  handler: async (ctx, args): Promise<string> => {
+    const row: Doc<"socialSignIns"> | null = args.state
+      ? await ctx.runMutation(internal.socialSignIn.take, {
+          tokenHash: await sha256Hex(args.state),
+          stage: "state",
+        })
+      : null;
+    if (!row) return socialReturnUrl(undefined, { error: SOCIAL_EXPIRED });
+    if (args.error || !args.code) {
+      return socialReturnUrl(row.client, {
+        error: args.error === "access_denied" ? "cancelled" : "Google did not sign you in.",
+      });
+    }
+
+    const clientId = process.env.GOOGLE_CLIENT_ID ?? "";
+    const response = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        code: args.code,
+        client_id: clientId,
+        client_secret: process.env.GOOGLE_CLIENT_SECRET ?? "",
+        redirect_uri: googleSignInRedirectUri(),
+        grant_type: "authorization_code",
+      }),
+    });
+    const tokens = (await response.json().catch(() => ({}))) as { id_token?: string };
+    const claims = tokens.id_token ? jwtPart(tokens.id_token.split(".")[1] ?? "") : null;
+    const email = typeof claims?.email === "string" ? claims.email.trim().toLowerCase() : "";
+    if (
+      !response.ok ||
+      !claims ||
+      claims.aud !== clientId ||
+      !["https://accounts.google.com", "accounts.google.com"].includes(String(claims.iss)) ||
+      claims.email_verified !== true ||
+      !email
+    ) {
+      console.error("auth.completeGoogleCallback: token exchange failed", response.status);
+      return socialReturnUrl(row.client, { error: "Google did not sign you in." });
+    }
+
+    const ticket = randomToken(32);
+    await ctx.runMutation(internal.socialSignIn.put, {
+      tokenHash: await sha256Hex(ticket),
+      stage: "ticket",
+      provider: "google",
+      client: row.client,
+      verifierHash: row.verifierHash,
+      email,
+      name: typeof claims.name === "string" ? claims.name.trim().slice(0, 80) : "",
+      device: row.device,
+      expiresAt: Date.now() + SOCIAL_TTL_MS,
+    });
+    return socialReturnUrl(row.client, { ticket });
+  },
+});
+
+export const finishGoogleSignIn = action({
+  args: { ticket: v.string(), verifier: v.string() },
+  handler: async (ctx, args): Promise<SocialOutcome> => {
+    const row: Doc<"socialSignIns"> | null = await ctx.runMutation(internal.socialSignIn.take, {
+      tokenHash: await sha256Hex(args.ticket.trim()),
+      stage: "ticket",
+    });
+    if (!row || !row.email || row.verifierHash !== (await sha256Hex(args.verifier))) {
+      throw new ConvexError(SOCIAL_EXPIRED);
+    }
+    return await socialOutcome(ctx, {
+      provider: "google",
+      client: row.client,
+      email: row.email,
+      name: row.name ?? "",
+      device: row.device,
+    });
+  },
+});
+
+async function appleClaims(identityToken: string): Promise<Record<string, unknown> | null> {
+  const [header, payload, signature] = identityToken.split(".");
+  if (!header || !payload || !signature) return null;
+  const { kid } = jwtPart(header);
+  const keys = (await (await fetch("https://appleid.apple.com/auth/keys")).json()) as {
+    keys: (NodeJsonWebKey & { kid: string })[];
+  };
+  const jwk = keys.keys.find((key) => key.kid === kid);
+  if (!jwk) return null;
+  const valid = verifySignature(
+    "RSA-SHA256",
+    Buffer.from(`${header}.${payload}`),
+    createPublicKey({ key: jwk, format: "jwk" }),
+    Buffer.from(signature, "base64url")
+  );
+  if (!valid) return null;
+  const claims = jwtPart(payload);
+  const audience = process.env.APPLE_BUNDLE_ID ?? "ai.magicagent.app";
+  if (
+    claims.iss !== "https://appleid.apple.com" ||
+    claims.aud !== audience ||
+    typeof claims.exp !== "number" ||
+    claims.exp * 1000 < Date.now()
+  ) {
+    return null;
+  }
+  return claims;
+}
+
+export const signInWithApple = action({
+  args: {
+    identityToken: v.string(),
+    name: v.optional(v.string()),
+    device: v.optional(v.string()),
+  },
+  handler: async (ctx, args): Promise<SocialOutcome> => {
+    const claims = await appleClaims(args.identityToken).catch(() => null);
+    const email = typeof claims?.email === "string" ? claims.email.trim().toLowerCase() : "";
+    const verified = claims?.email_verified === true || claims?.email_verified === "true";
+    if (!claims || !email || !verified) {
+      throw new ConvexError("Apple did not sign you in. Try again.");
+    }
+    return await socialOutcome(ctx, {
+      provider: "apple",
+      client: "app",
+      email,
+      name: args.name?.trim().slice(0, 80) ?? "",
+      device: cleanDevice(args.device),
+    });
+  },
+});
+
+export const finishSocialSignUp = action({
+  args: {
+    challenge: v.string(),
+    name: v.string(),
+    businessName: v.string(),
+    timezone: v.optional(v.string()),
+    locale: v.optional(v.string()),
+  },
+  handler: async (ctx, args): Promise<SignedIn> => {
+    const name = args.name.trim();
+    const businessName = args.businessName.trim();
+    if (!name) throw new ConvexError("Enter your name.");
+    if (!businessName) throw new ConvexError("Enter your business name.");
+    if (name.length > 80 || businessName.length > 80) {
+      throw new ConvexError("Keep names under 80 characters.");
+    }
+    const row: Doc<"socialSignIns"> | null = await ctx.runMutation(internal.socialSignIn.take, {
+      tokenHash: await sha256Hex(args.challenge.trim()),
+      stage: "signUp",
+    });
+    if (!row || !row.email) {
+      throw new ConvexError({ message: "This sign-up has expired. Start again.", restart: true });
+    }
+    const done = await ctx.runMutation(internal.socialSignIn.createAccount, {
+      email: row.email,
+      name,
+      businessName,
+      passwordHash: unmatchableHash(),
+      timezone: args.timezone?.trim().slice(0, 64) || undefined,
+      locale: args.locale?.trim().slice(0, 35) || undefined,
+    });
+    if (!done.ok) {
+      throw new ConvexError({
+        message: "That email already has an account. Sign in instead.",
+        restart: true,
+      });
+    }
+    const principal: LoginPrincipal = { role: "user", userId: done.userId };
+    const opened = await openSession(ctx, principal, {
+      source: row.client,
+      device: row.device,
+      mode: "exclusive",
+    });
+    if (!opened.ok) throw new ConvexError("Your account is ready. Sign in to open it.");
+    return {
+      status: "signedIn",
+      sessionToken: opened.sessionToken,
+      expiresAt: opened.expiresAt,
+      ...(await profileOf(ctx, principal)),
+    };
+  },
+});
+
+// ---------------------------------------------------------------------------
 // Housekeeping
 // ---------------------------------------------------------------------------
 
@@ -1906,6 +2204,7 @@ export const purgeExpiredSessions = internalAction({
   args: {},
   handler: async (ctx): Promise<{ removed: number }> => {
     await ctx.runMutation(internal.passkeysDb.deleteExpiredChallenges, {});
+    await ctx.runMutation(internal.socialSignIn.deleteExpired, {});
     return await ctx.runMutation(internal.authDb.deleteExpiredSessions, {});
   },
 });

@@ -145,6 +145,18 @@ export const authTables = {
     .index("by_tokenHash", ["tokenHash"])
     .index("by_email", ["email"]),
 
+  socialSignIns: defineTable({
+    tokenHash: v.string(),
+    stage: v.union(v.literal("state"), v.literal("ticket"), v.literal("signUp")),
+    provider: v.union(v.literal("google"), v.literal("apple")),
+    client: v.union(v.literal("web"), v.literal("app")),
+    verifierHash: v.optional(v.string()),
+    email: v.optional(v.string()),
+    name: v.optional(v.string()),
+    device: v.optional(v.string()),
+    expiresAt: v.number(),
+  }).index("by_tokenHash", ["tokenHash"]),
+
   twoFactor: defineTable({
     principal: v.string(),
     secret: v.string(),

@@ -489,6 +489,20 @@ function callbackPage(title: string, detail: string, backTo?: string): Response 
 }
 
 http.route({
+  path: "/sign-in/google/callback",
+  method: "GET",
+  handler: httpAction(async (ctx, request) => {
+    const params = new URL(request.url).searchParams;
+    const target = await ctx.runAction(internal.auth.completeGoogleCallback, {
+      state: params.get("state") ?? "",
+      code: params.get("code") ?? undefined,
+      error: params.get("error") ?? undefined,
+    });
+    return new Response(null, { status: 302, headers: { Location: target } });
+  }),
+});
+
+http.route({
   path: "/integrations/google/callback",
   method: "GET",
   handler: httpAction(async (ctx, request) => {

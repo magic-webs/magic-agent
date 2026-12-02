@@ -15,6 +15,7 @@ const proxiedPrefixes = [
   "/apps",
   "/l",
   "/integrations/google",
+  "/sign-in/google",
   "/instagram",
   "/messenger",
   "/payments/razorpay",

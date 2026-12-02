@@ -198,6 +198,7 @@ import type * as schema_support from "../schema/support.js";
 import type * as schema_validators from "../schema/validators.js";
 import type * as schema_workspaces from "../schema/workspaces.js";
 import type * as signup from "../signup.js";
+import type * as socialSignIn from "../socialSignIn.js";
 import type * as speech from "../speech.js";
 import type * as subscriptions from "../subscriptions.js";
 import type * as support from "../support.js";
@@ -420,6 +421,7 @@ declare const fullApi: ApiFromModules<{
   "schema/validators": typeof schema_validators;
   "schema/workspaces": typeof schema_workspaces;
   signup: typeof signup;
+  socialSignIn: typeof socialSignIn;
   speech: typeof speech;
   subscriptions: typeof subscriptions;
   support: typeof support;

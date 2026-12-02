@@ -5,8 +5,8 @@ import { convexServerClient, errorMessage } from "@/lib/convex-server";
 import { describeUserAgent } from "@/lib/device";
 import {
   CHALLENGE_COOKIE,
-  DESK_PATH,
   challengeCookieOptions,
+  landingPath,
   setSessionCookies,
   type SessionRole,
 } from "@/lib/session";
@@ -39,18 +39,8 @@ function signedIn(
   role: SessionRole,
   workspaceSlug: string | null
 ) {
-  // A human agent lands in the company's workspace, like the company login.
-  const redirectTo =
-    (role === "workspace" || role === "member" || role === "user") && workspaceSlug
-      ? `/w/${workspaceSlug}`
-      : role === "user"
-        ? "/start"
-        : role === "member"
-          ? DESK_PATH
-          : "/admin";
-
   setSessionCookies(jar, sessionToken, role, workspaceSlug);
-  return NextResponse.json({ ok: true, redirectTo });
+  return NextResponse.json({ ok: true, redirectTo: landingPath(role, workspaceSlug) });
 }
 
 export async function POST(request: NextRequest) {

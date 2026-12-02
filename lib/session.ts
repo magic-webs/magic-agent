@@ -62,6 +62,20 @@ export function signupCookieOptions() {
   return { ...sessionCookieOptions(), maxAge: 60 * 60 };
 }
 
+export const SOCIAL_VERIFIER_COOKIE = "mab_social_verifier";
+export const SOCIAL_SIGNUP_COOKIE = "mab_social_signup";
+
+export function socialCookieOptions() {
+  return { ...sessionCookieOptions(), maxAge: 10 * 60 };
+}
+
+export function landingPath(role: SessionRole, workspaceSlug: string | null): string {
+  if ((role === "workspace" || role === "member" || role === "user") && workspaceSlug) {
+    return `/w/${workspaceSlug}`;
+  }
+  return role === "user" ? "/start" : role === "member" ? DESK_PATH : "/admin";
+}
+
 export function setSessionCookies(
   jar: Awaited<ReturnType<typeof cookies>>,
   sessionToken: string,

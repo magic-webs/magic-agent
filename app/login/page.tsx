@@ -38,6 +38,7 @@ import {
   ArrowRight02Icon,
   ComputerPhoneSyncIcon,
   FingerPrintIcon,
+  GoogleIcon,
   Logout01Icon,
   SecurityCheckIcon,
 } from "@hugeicons/core-free-icons";
@@ -101,12 +102,25 @@ function LoginForm() {
   const needsSetup = useCachedQuery(api.authDb.needsSetup);
 
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(params.get("error"));
   const [form, setForm] = useState({ username: "", password: "" });
   const [setup, setSetup] = useState({ email: "", name: "", password: "" });
   // Past the password: waiting on a code, or on "sign out the other one?".
   const [pending, setPending] = useState<Exclude<Step, { step: "done" }> | null>(
-    null
+    () => {
+      const step = params.get("step");
+      if (step === "twoFactor") return { step: "twoFactor" };
+      if (step === "sessionActive") {
+        return {
+          step: "sessionActive",
+          activeSession: {
+            device: params.get("device") || null,
+            lastUsedAt: Number(params.get("at")) || Date.now(),
+          },
+        };
+      }
+      return null;
+    }
   );
   const [code, setCode] = useState("");
   const [useRecovery, setUseRecovery] = useState(false);
@@ -495,6 +509,17 @@ function LoginForm() {
                   <HugeiconsIcon icon={FingerPrintIcon} strokeWidth={2} /> Sign in with a passkey
                 </Button>
               ) : null}
+
+              <Button
+                variant="outline"
+                disabled={busy}
+                onClick={() => {
+                  setBusy(true);
+                  window.location.assign("/api/auth/google");
+                }}
+              >
+                <HugeiconsIcon icon={GoogleIcon} strokeWidth={2} /> Continue with Google
+              </Button>
 
               <Separator />
               <p className="text-xs text-muted-foreground">

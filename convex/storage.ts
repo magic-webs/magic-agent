@@ -9,45 +9,17 @@ import {
   MEDIA_KINDS,
   STORAGE_CAP_BYTES,
   measuredFile,
-  mediaKindOf,
   r2File,
+  recordFiles,
 } from "./lib/storage";
 
 const BACKFILL_BATCH = 200;
+const CATALOGUE_BATCH = 50;
 
 export const record = internalMutation({
   args: { files: v.array(measuredFile) },
   handler: async (ctx, args) => {
-    for (const file of args.files) {
-      const seen = await ctx.db
-        .query("mediaFiles")
-        .withIndex("by_key", (q) => q.eq("key", file.key))
-        .first();
-      if (seen) continue;
-      const kind = mediaKindOf(file.contentType);
-      await ctx.db.insert("mediaFiles", {
-        workspaceId: file.workspaceId,
-        key: file.key,
-        kind,
-        bytes: file.bytes,
-      });
-      const usage = await ctx.db
-        .query("storageUsage")
-        .withIndex("by_workspace_and_kind", (q) =>
-          q.eq("workspaceId", file.workspaceId).eq("kind", kind)
-        )
-        .unique();
-      if (usage) {
-        await ctx.db.patch(usage._id, { bytes: usage.bytes + file.bytes, files: usage.files + 1 });
-      } else {
-        await ctx.db.insert("storageUsage", {
-          workspaceId: file.workspaceId,
-          kind,
-          bytes: file.bytes,
-          files: 1,
-        });
-      }
-    }
+    await recordFiles(ctx, args.files);
   },
 });
 
@@ -135,5 +107,35 @@ export const backfill = internalMutation({
       await ctx.scheduler.runAfter(0, internal.storage.backfill, { cursor: page.continueCursor });
     }
     return { messages: page.page.length, files: files.length, done: page.isDone };
+  },
+});
+
+export const backfillCatalogue = internalMutation({
+  args: { cursor: v.optional(v.union(v.string(), v.null())) },
+  handler: async (ctx, args) => {
+    const page = await ctx.db
+      .query("products")
+      .paginate({ numItems: CATALOGUE_BATCH, cursor: args.cursor ?? null });
+    const remote: Infer<typeof r2File>[] = [];
+    const local: Infer<typeof measuredFile>[] = [];
+    for (const product of page.page) {
+      const workspaceId = product.workspaceId;
+      for (const image of product.images ?? []) {
+        if (image.fileKey) remote.push({ workspaceId, key: image.fileKey, kind: "catalogue" });
+        if (image.storageId) {
+          const meta = await ctx.db.system.get("_storage", image.storageId);
+          if (meta) local.push({ workspaceId, key: image.storageId, bytes: meta.size, kind: "catalogue" });
+        }
+      }
+      for (const file of product.files ?? []) {
+        remote.push({ workspaceId, key: file.fileKey, kind: "catalogue" });
+      }
+    }
+    await recordFiles(ctx, local);
+    if (remote.length) await ctx.scheduler.runAfter(0, internal.storage.measure, { files: remote });
+    if (!page.isDone) {
+      await ctx.scheduler.runAfter(0, internal.storage.backfillCatalogue, { cursor: page.continueCursor });
+    }
+    return { products: page.page.length, files: remote.length + local.length, done: page.isDone };
   },
 });

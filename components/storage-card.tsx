@@ -18,6 +18,7 @@ const LABELS = {
   videos: "Videos",
   documents: "Documents",
   voice: "Voice",
+  catalogue: "Catalogue",
 } as const;
 
 export function StorageCard({ workspaceId }: { workspaceId: Id<"workspaces"> }) {
@@ -28,8 +29,8 @@ export function StorageCard({ workspaceId }: { workspaceId: Id<"workspaces"> }) 
       <CardHeader>
         <CardTitle>Storage</CardTitle>
         <CardDescription>
-          The media kept for this workspace&apos;s chats: files your team sends,
-          ad images, voice replies and Telegram media.
+          The media this workspace keeps: catalogue images and brochures, files
+          your team sends in chats, ad images, voice replies and Telegram media.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-5">

@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 
-export type StorageKind = "images" | "videos" | "documents" | "voice";
+export type StorageKind = "images" | "videos" | "documents" | "voice" | "catalogue";
 export type StorageBand = { kind: StorageKind; bytes: number; files: number };
 export type StorageMeterStyle = "Field" | "Bar";
 
@@ -12,6 +12,7 @@ const NAMES: Record<StorageKind, string> = {
   videos: "Videos",
   documents: "Documents",
   voice: "Voice",
+  catalogue: "Catalogue",
 };
 
 const COLS = 20;
@@ -114,7 +115,7 @@ export function StorageMeter({
       onPointerLeave={() => setHot(null)}
     >
       <div className="stg-head">
-        <span className="stg-title">Chat media</span>
+        <span className="stg-title">Media</span>
         <span className="stg-share">{share < 1 && used > 0 ? "<1" : Math.round(share)}% used</span>
       </div>
       <div className="stg-figure" aria-live="polite">

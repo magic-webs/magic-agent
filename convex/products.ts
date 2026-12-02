@@ -18,6 +18,7 @@ import {
 import { slugify, buildSearchBlob, randomKey } from "./lib/shared";
 import { requireProduct, requireWorkspace } from "./lib/auth";
 import { deleteFile, requireOwnKey, uploadUrlFor, urlFor } from "./lib/files";
+import { measureLater } from "./lib/storage";
 import {
   catalogueKind,
   isOrderable,
@@ -200,6 +201,26 @@ function requireOwnFiles(
   for (const file of files ?? []) {
     requireOwnKey(file.fileKey, "products", workspaceId);
   }
+}
+
+async function measureAdded(
+  ctx: MutationCtx,
+  workspaceId: Id<"workspaces">,
+  before: { images?: StoredImage[]; files?: StoredFile[] },
+  after: { images?: StoredImage[]; files?: StoredFile[] }
+) {
+  const had = new Set([
+    ...(before.images ?? []).map((image) => image.fileKey),
+    ...(before.files ?? []).map((file) => file.fileKey),
+  ]);
+  const keys = [
+    ...(after.images ?? []).map((image) => image.fileKey),
+    ...(after.files ?? []).map((file) => file.fileKey),
+  ].filter((key): key is string => !!key && !had.has(key));
+  await measureLater(
+    ctx,
+    keys.map((key) => ({ workspaceId, key, kind: "catalogue" as const }))
+  );
 }
 
 async function deleteOrphanedFiles(
@@ -389,6 +410,7 @@ export const create = mutation({
     requireOwnFiles(args.files, args.workspaceId);
     const now = Date.now();
     const slug = await uniqueProductSlug(ctx, args.workspaceId, args.name);
+    await measureAdded(ctx, args.workspaceId, {}, { images: args.images, files: args.files });
     return await ctx.db.insert("products", {
       workspaceId: args.workspaceId,
       slug,
@@ -455,6 +477,10 @@ export const update = mutation({
       requireOwnFiles(args.files, existing.workspaceId);
       await deleteOrphanedFiles(ctx, existing.files, args.files);
     }
+    await measureAdded(ctx, existing.workspaceId, existing, {
+      images: args.images,
+      files: args.files,
+    });
 
     patch.searchBlob = blobFor({
       kind: (patch.kind as CatalogueKind) ?? catalogueKind(existing),

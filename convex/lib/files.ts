@@ -3,6 +3,7 @@ import { ConvexError } from "convex/values";
 import { components } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
+import { forgetFile } from "./storage";
 
 export const r2 = new R2(components.r2);
 
@@ -43,8 +44,14 @@ export async function deleteFile(
   key: string | undefined,
   legacyId?: Id<"_storage">
 ) {
-  if (key) await r2.deleteObject(ctx, key).catch(() => undefined);
-  if (legacyId) await ctx.storage.delete(legacyId).catch(() => undefined);
+  if (key) {
+    await r2.deleteObject(ctx, key).catch(() => undefined);
+    await forgetFile(ctx, key);
+  }
+  if (legacyId) {
+    await ctx.storage.delete(legacyId).catch(() => undefined);
+    await forgetFile(ctx, legacyId);
+  }
 }
 
 export async function uploadUrlFor(

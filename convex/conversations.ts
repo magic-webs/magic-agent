@@ -143,7 +143,9 @@ export const inboxArgs = {
       v.literal("all"),
       v.literal("open"),
       v.literal("unread"),
-      v.literal("closed")
+      v.literal("closed"),
+      v.literal("assigned"),
+      v.literal("unassigned")
     )
   ),
   channelType: v.optional(channelType),
@@ -153,9 +155,10 @@ export const inboxArgs = {
   tagId: v.optional(v.id("leadTags")),
   handling: v.optional(v.union(v.literal("team"), v.literal("agent"))),
   answeredBy: v.optional(v.id("teamMembers")),
-  assignee: v.optional(v.union(v.literal("unassigned"), v.id("teamMembers"))),
+  assignee: v.optional(v.union(v.literal("unassigned"), v.literal("assigned"), v.id("teamMembers"))),
   bots: v.optional(v.union(v.literal("hide"), v.literal("only"))),
   since: v.optional(v.number()),
+  until: v.optional(v.number()),
   search: v.optional(v.string()),
 };
 
@@ -195,11 +198,14 @@ export async function inboxPage(
       : undefined;
   const term = args.search?.trim().slice(0, 100);
 
+  const assignee =
+    args.bucket === "unassigned" ? "unassigned" : args.assignee === "assigned" ? undefined : args.assignee;
+  const assignedOnly = args.bucket === "assigned" || args.assignee === "assigned";
   const byAssignee: { member: Id<"teamMembers"> | undefined } | null =
-    args.assignee === "unassigned"
+    assignee === "unassigned"
       ? { member: undefined }
-      : args.assignee
-        ? { member: args.assignee }
+      : assignee
+        ? { member: assignee }
         : limit && !limit.withUnassigned
           ? { member: limit.memberId }
           : null;
@@ -260,6 +266,7 @@ export async function inboxPage(
     // A thread a send opened stays out until the person answers it.
     const all = [q.neq(q.field("marketingOnly"), true)];
     if (term && since) all.push(q.gte(q.field("lastMessageAt"), since));
+    if (args.until) all.push(q.lt(q.field("lastMessageAt"), args.until));
     if (unread) {
       if (term) all.push(q.eq(q.field("lastMessageRole"), "user"));
       if (status) all.push(q.eq(q.field("status"), status));
@@ -276,10 +283,12 @@ export async function inboxPage(
     if (args.stageId) all.push(q.eq(q.field("leadStageId"), args.stageId));
     if (args.handling === "team") all.push(q.eq(q.field("humanHandling"), true));
     if (args.handling === "agent") all.push(q.neq(q.field("humanHandling"), true));
-    if (args.assignee === "unassigned") {
+    if (assignee === "unassigned") {
       all.push(q.eq(q.field("assignedMemberId"), undefined));
-    } else if (args.assignee) {
-      all.push(q.eq(q.field("assignedMemberId"), args.assignee));
+    } else if (assignee) {
+      all.push(q.eq(q.field("assignedMemberId"), assignee));
+    } else if (assignedOnly) {
+      all.push(q.neq(q.field("assignedMemberId"), undefined));
     }
     if (args.bots === "hide") all.push(q.neq(q.field("markedBot"), true));
     if (args.bots === "only") all.push(q.eq(q.field("markedBot"), true));
@@ -318,12 +327,24 @@ export const inboxCounts = query({
   handler: async (ctx, args) => {
     const principal = await requireArea(ctx, args.workspaceId, "inbox");
     const limit = chatLimit(principal);
-    if (limit) return await limitedCounts(ctx, args.workspaceId, limit);
-    const row = await ctx.db
-      .query("inboxCounts")
-      .withIndex("by_workspace", (q) => q.eq("workspaceId", args.workspaceId))
-      .unique();
-    return row ? pickCounts(row) : EMPTY_INBOX_COUNTS;
+    const counts = limit
+      ? await limitedCounts(ctx, args.workspaceId, limit)
+      : await ctx.db
+          .query("inboxCounts")
+          .withIndex("by_workspace", (q) => q.eq("workspaceId", args.workspaceId))
+          .unique()
+          .then((row) => (row ? pickCounts(row) : EMPTY_INBOX_COUNTS));
+    const nobody =
+      limit && !limit.withUnassigned
+        ? EMPTY_INBOX_COUNTS
+        : await assigneeCounts(ctx, args.workspaceId, undefined);
+    return {
+      ...counts,
+      unassigned: nobody.total,
+      assigned: Math.max(0, counts.total - nobody.total),
+      escalatedUnassigned: nobody.escalated,
+      escalatedAssigned: Math.max(0, counts.escalated - nobody.escalated),
+    };
   },
 });
 

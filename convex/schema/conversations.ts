@@ -307,6 +307,22 @@ export const conversationsTables = {
     bots: v.number(),
   }).index("by_workspace_member", ["workspaceId", "memberId"]),
 
+  inboxTabs: defineTable({
+    workspaceId: v.id("workspaces"),
+    owner: v.string(),
+    name: v.string(),
+    filters: v.object({
+      status: v.optional(v.string()),
+      agent: v.optional(v.string()),
+      channel: v.optional(v.string()),
+      assignee: v.optional(v.string()),
+      stage: v.optional(v.string()),
+      tag: v.optional(v.string()),
+      activity: v.optional(v.string()),
+      bots: v.optional(v.string()),
+    }),
+  }).index("by_workspace_owner", ["workspaceId", "owner"]),
+
   dailyStats: defineTable({
     workspaceId: v.id("workspaces"),
     day: v.string(),

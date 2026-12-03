@@ -45,6 +45,7 @@ import type * as help from "../help.js";
 import type * as helpDb from "../helpDb.js";
 import type * as http from "../http.js";
 import type * as inboxCompose from "../inboxCompose.js";
+import type * as inboxTabs from "../inboxTabs.js";
 import type * as ingest from "../ingest.js";
 import type * as instagram from "../instagram.js";
 import type * as instagramAi from "../instagramAi.js";
@@ -271,6 +272,7 @@ declare const fullApi: ApiFromModules<{
   helpDb: typeof helpDb;
   http: typeof http;
   inboxCompose: typeof inboxCompose;
+  inboxTabs: typeof inboxTabs;
   ingest: typeof ingest;
   instagram: typeof instagram;
   instagramAi: typeof instagramAi;

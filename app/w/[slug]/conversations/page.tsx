@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { usePaginatedQuery } from "convex/react";
+import { useMutation, usePaginatedQuery } from "convex/react";
+import { friendlyError } from "@/lib/errors";
+import { toast } from "@/components/ui/toast";
 import { useCachedQuery } from "@/lib/use-cached-query";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { api } from "@/convex/_generated/api";
@@ -13,7 +15,6 @@ import {
   ConversationDetail,
   ConversationRow,
 } from "@/components/conversation-detail";
-import { NewConversationDialog } from "@/components/new-conversation-dialog";
 import { CrmImportDialog } from "@/components/crm-import-dialog";
 import { useSession } from "@/components/use-session";
 import { ChannelMark } from "@/components/channel-mark";
@@ -34,12 +35,24 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty";
 import { ListSkeleton } from "@/components/skeletons";
+import {
+  ACTIVITY_OPTIONS,
+  DEFAULT_FILTERS,
+  FILTER_KEYS,
+  InboxTabDialog,
+  type FilterKey,
+  type Filters,
+  type SavedTab,
+} from "@/components/inbox/inbox-tab-dialog";
 import { Spinner } from "@/components/ui/spinner";
 import { useHourBucket } from "@/components/use-now";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
   BubbleChatIcon,
+  Cancel01Icon,
+  FilterAddIcon,
   FilterHorizontalIcon,
+  PencilEdit02Icon,
   Search01Icon,
   SirenIcon,
 } from "@hugeicons/core-free-icons";
@@ -49,21 +62,11 @@ const CHANNEL_TYPES = new Set<string>(["all", ...KINDS]);
 const isKind = (value: string): value is (typeof KINDS)[number] =>
   (KINDS as readonly string[]).includes(value);
 
-function channelLabel(channel: { name: string; phone: string | null }) {
-  return channel.phone ? `${channel.name} · ${channel.phone}` : channel.name;
-}
-
-/**
- * The four buckets across the top of the list.
- *
- * "Unread" is not a status — it is the customer having the last word, which is
- * the only one of the four that says something needs doing. It sits beside the
- * statuses because that is where somebody triaging an inbox looks for it.
- */
 const BUCKETS = [
   { value: "all", label: "All" },
   { value: "open", label: "Open" },
-  { value: "unread", label: "Unread" },
+  { value: "assigned", label: "Assigned" },
+  { value: "unassigned", label: "Unassigned" },
   { value: "closed", label: "Resolved" },
 ] as const;
 
@@ -75,10 +78,8 @@ const BUCKETS = [
  */
 type View = "conversations" | "escalations";
 
-// Every row on the Escalations tab is escalated, so the status buckets have
-// nothing to split; only "has the customer written since" still does.
 const ESCALATION_BUCKETS = BUCKETS.filter(
-  (bucket) => bucket.value === "all" || bucket.value === "unread"
+  (bucket) => bucket.value !== "open" && bucket.value !== "closed"
 );
 
 type Bucket = (typeof BUCKETS)[number]["value"];
@@ -86,22 +87,18 @@ type Bucket = (typeof BUCKETS)[number]["value"];
 const PAGE_SIZE = 30;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-const ACTIVITY_OPTIONS = [
-  { value: "any", label: "Any time" },
-  { value: "today", label: "Today" },
-  { value: "7d", label: "Last 7 days" },
-  { value: "30d", label: "Last 30 days" },
-];
-
-function activitySince(activity: string, now: number): number | undefined {
-  if (activity === "today") {
-    const start = new Date(now);
-    start.setHours(0, 0, 0, 0);
-    return start.getTime();
+function activityRange(activity: string, now: number): { since?: number; until?: number } {
+  const midnight = new Date(now);
+  midnight.setHours(0, 0, 0, 0);
+  const today = midnight.getTime();
+  if (activity === "today") return { since: today };
+  if (activity === "yesterday") {
+    midnight.setDate(midnight.getDate() - 1);
+    return { since: midnight.getTime(), until: today };
   }
-  if (activity === "7d") return now - 7 * DAY_MS;
-  if (activity === "30d") return now - 30 * DAY_MS;
-  return undefined;
+  if (activity === "7d") return { since: now - 7 * DAY_MS };
+  if (activity === "30d") return { since: now - 30 * DAY_MS };
+  return {};
 }
 
 // ---------------------------------------------------------------------------
@@ -130,7 +127,6 @@ export default function ConversationsPage() {
   const stages = useCachedQuery(api.leads.stageNames, { workspaceId: workspace._id });
   const tags = useCachedQuery(api.leads.listTags, { workspaceId: workspace._id });
   const team = useCachedQuery(api.team.activeForReply, { workspaceId: workspace._id });
-  const repliers = useCachedQuery(api.team.names, { workspaceId: workspace._id });
   const channels = useCachedQuery(api.channels.inboxChannels, {
     workspaceId: workspace._id,
   });
@@ -143,12 +139,12 @@ export default function ConversationsPage() {
   const [agentFilter, setAgentFilter] = useState("all");
   const [pickedStatus, setStatusFilter] = useState<string>("all");
   const [channelFilter, setChannelFilter] = useState("all");
-  const [handlingFilter, setHandlingFilter] = useState("all");
   const [assigneeFilter, setAssigneeFilter] = useState("all");
   const [stageFilter, setStageFilter] = useState("all");
   const [tagFilter, setTagFilter] = useState("all");
   const [activityFilter, setActivityFilter] = useState("any");
   const [botsFilter, setBotsFilter] = useState("all");
+  const [tabStatus, setTabStatus] = useState("any");
   const [search, setSearch] = useState("");
   const [term, setTerm] = useState("");
   useEffect(() => {
@@ -164,8 +160,50 @@ export default function ConversationsPage() {
   // can change from the sidebar without going through switchView — so an
   // Open or Closed picked on Conversations reads as All on Escalations.
   const statusFilter = (
-    view === "conversations" || pickedStatus === "unread" ? pickedStatus : "all"
+    view === "conversations" || pickedStatus === "assigned" || pickedStatus === "unassigned"
+      ? pickedStatus
+      : "all"
   ) as Bucket;
+
+  const savedTabs = useCachedQuery(api.inboxTabs.list, { workspaceId: workspace._id });
+  const removeTab = useMutation(api.inboxTabs.remove);
+  const [tabDialog, setTabDialog] = useState<{ open: boolean; key: number; editing: SavedTab | null }>({
+    open: false,
+    key: 0,
+    editing: null,
+  });
+  const openTabDialog = (editing: SavedTab | null) =>
+    setTabDialog((prev) => ({ open: true, key: prev.key + 1, editing }));
+
+  const current: Filters = {
+    status: tabStatus,
+    agent: agentFilter,
+    channel: channelFilter,
+    assignee: assigneeFilter,
+    stage: stageFilter,
+    tag: tagFilter,
+    activity: activityFilter,
+    bots: botsFilter,
+  };
+  const setters: Record<FilterKey, (value: string) => void> = {
+    status: setTabStatus,
+    agent: setAgentFilter,
+    channel: setChannelFilter,
+    assignee: setAssigneeFilter,
+    stage: setStageFilter,
+    tag: setTagFilter,
+    activity: setActivityFilter,
+    bots: setBotsFilter,
+  };
+  const applyFilters = (filters: Partial<Filters>) => {
+    for (const key of FILTER_KEYS) setters[key](filters[key] ?? DEFAULT_FILTERS[key]);
+  };
+  const activeTab =
+    statusFilter === "all"
+      ? savedTabs?.find((tab) =>
+          FILTER_KEYS.every((key) => (tab.filters[key] ?? DEFAULT_FILTERS[key]) === current[key])
+        )
+      : undefined;
 
   const switchView = (next: View) => {
     setStatusFilter("all");
@@ -176,8 +214,11 @@ export default function ConversationsPage() {
     api.conversations.listInbox,
     {
       workspaceId: workspace._id,
-      escalations: view === "escalations",
-      bucket: statusFilter,
+      escalations: view === "escalations" || tabStatus === "escalated",
+      bucket:
+        statusFilter === "all" && (tabStatus === "open" || tabStatus === "unread" || tabStatus === "closed")
+          ? tabStatus
+          : statusFilter,
       agentId: agentFilter === "all" ? undefined : (agentFilter as Id<"agents">),
       channelType: isKind(channelFilter) ? channelFilter : undefined,
       channelId: CHANNEL_TYPES.has(channelFilter)
@@ -185,23 +226,14 @@ export default function ConversationsPage() {
         : (channelFilter as Id<"channels">),
       stageId: stageFilter === "all" ? undefined : (stageFilter as Id<"leadStages">),
       tagId: tagFilter === "all" ? undefined : (tagFilter as Id<"leadTags">),
-      handling:
-        handlingFilter === "you"
-          ? "team"
-          : handlingFilter === "agent"
-            ? "agent"
-            : undefined,
-      answeredBy: ["all", "you", "agent"].includes(handlingFilter)
-        ? undefined
-        : (handlingFilter as Id<"teamMembers">),
       assignee:
         assigneeFilter === "all"
           ? undefined
           : assigneeFilter === "me"
             ? myMemberId
-            : (assigneeFilter as "unassigned" | Id<"teamMembers">),
+            : (assigneeFilter as "unassigned" | "assigned" | Id<"teamMembers">),
       bots: botsFilter === "all" ? undefined : (botsFilter as "hide" | "only"),
-      since: activitySince(activityFilter, now),
+      ...activityRange(activityFilter, now),
       search: term || undefined,
     },
     { initialNumItems: PAGE_SIZE }
@@ -214,9 +246,9 @@ export default function ConversationsPage() {
   }, [status, results.length, loadMore]);
 
   const narrowed =
+    tabStatus !== "any" ||
     agentFilter !== "all" ||
     channelFilter !== "all" ||
-    handlingFilter !== "all" ||
     assigneeFilter !== "all" ||
     stageFilter !== "all" ||
     tagFilter !== "all" ||
@@ -227,10 +259,123 @@ export default function ConversationsPage() {
   const bucketCount = (bucket: Bucket): number | undefined => {
     if (!counts) return undefined;
     if (view === "escalations") {
-      return bucket === "unread" ? counts.escalatedUnread : counts.escalated;
+      return bucket === "assigned"
+        ? counts.escalatedAssigned
+        : bucket === "unassigned"
+          ? counts.escalatedUnassigned
+          : counts.escalated;
     }
     return bucket === "all" ? counts.total : counts[bucket];
   };
+
+  const filterFields = (prefix: string) => (
+    <>
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor={`${prefix}-agent`} className="text-xs">
+          Agent
+        </Label>
+        <SelectField
+          id={`${prefix}-agent`}
+          size="sm"
+          value={agentFilter}
+          onValueChange={setAgentFilter}
+          options={[
+            { value: "all", label: "All agents" },
+            ...(agents ?? []).map((agent) => ({
+              value: agent._id as string,
+              label: agent.botName,
+            })),
+          ]}
+        />
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor={`${prefix}-assignee`} className="text-xs">
+          Assigned to
+        </Label>
+        <SelectField
+          id={`${prefix}-assignee`}
+          size="sm"
+          value={assigneeFilter}
+          onValueChange={setAssigneeFilter}
+          options={[
+            { value: "all", label: "Anyone" },
+            ...(myMemberId ? [{ value: "me", label: "Me" }] : []),
+            { value: "assigned", label: "Anyone on the team" },
+            { value: "unassigned", label: "Nobody" },
+            ...(team ?? [])
+              .filter((member) => member._id !== myMemberId)
+              .map((member) => ({ value: member._id as string, label: member.name })),
+          ]}
+        />
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor={`${prefix}-stage`} className="text-xs">
+          Lead stage
+        </Label>
+        <SelectField
+          id={`${prefix}-stage`}
+          size="sm"
+          value={stageFilter}
+          onValueChange={setStageFilter}
+          options={[
+            { value: "all", label: "Any stage" },
+            ...(stages ?? []).map((stage) => ({
+              value: stage._id as string,
+              label: stage.name,
+            })),
+          ]}
+        />
+      </div>
+      {tags && tags.length > 0 ? (
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor={`${prefix}-tag`} className="text-xs">
+            Tag
+          </Label>
+          <SelectField
+            id={`${prefix}-tag`}
+            size="sm"
+            value={tagFilter}
+            onValueChange={setTagFilter}
+            options={[
+              { value: "all", label: "Any tag" },
+              ...tags.map((tag) => ({
+                value: tag._id as string,
+                label: tag.name,
+              })),
+            ]}
+          />
+        </div>
+      ) : null}
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor={`${prefix}-activity`} className="text-xs">
+          Last message
+        </Label>
+        <SelectField
+          id={`${prefix}-activity`}
+          size="sm"
+          value={activityFilter}
+          onValueChange={setActivityFilter}
+          options={ACTIVITY_OPTIONS}
+        />
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor={`${prefix}-bots`} className="text-xs">
+          Bots
+        </Label>
+        <SelectField
+          id={`${prefix}-bots`}
+          size="sm"
+          value={botsFilter}
+          onValueChange={setBotsFilter}
+          options={[
+            { value: "all", label: "Include bots" },
+            { value: "hide", label: "Hide bots" },
+            { value: "only", label: "Only bots" },
+          ]}
+        />
+      </div>
+    </>
+  );
 
   // Loads the next page as the end of the list scrolls into view.
   const sentinel = useRef<HTMLDivElement>(null);
@@ -356,7 +501,10 @@ export default function ConversationsPage() {
                       ? "bg-primary/10 text-primary"
                       : "text-muted-foreground hover:bg-muted"
                   )}
-                  onClick={() => setStatusFilter(bucket.value)}
+                  onClick={() => {
+                    if (activeTab) applyFilters({});
+                    setStatusFilter(bucket.value);
+                  }}
                 >
                   {bucket.label}
                   {/* Workspace-wide counts, so they are left off while a filter
@@ -374,6 +522,56 @@ export default function ConversationsPage() {
                     </span>
                   )}
                 </button>
+              );
+            })}
+            {(savedTabs ?? []).map((tab) => {
+              const isActive = activeTab?._id === tab._id;
+              return (
+                <div
+                  key={tab._id}
+                  className={cn(
+                    "group flex shrink-0 items-center rounded-lg text-xs font-medium transition-colors",
+                    isActive ? "bg-primary/10 text-primary" : "text-muted-foreground hover:bg-muted"
+                  )}
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    className="max-w-40 cursor-pointer truncate py-1 pr-1 pl-2.5"
+                    onClick={() => {
+                      setStatusFilter("all");
+                      applyFilters(tab.filters);
+                    }}
+                  >
+                    {tab.name}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Edit the ${tab.name} tab`}
+                    className="cursor-pointer rounded p-0.5 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-foreground/10 focus-visible:opacity-100"
+                    onClick={() => openTabDialog(tab)}
+                  >
+                    <HugeiconsIcon icon={PencilEdit02Icon} strokeWidth={2} className="size-3" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Remove the ${tab.name} tab`}
+                    className="mr-1 cursor-pointer rounded p-0.5 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-foreground/10 focus-visible:opacity-100"
+                    onClick={() => {
+                      if (isActive) applyFilters({});
+                      removeTab({ tabId: tab._id }).catch((error) =>
+                        toast.add({
+                          title: "Could not remove the tab",
+                          description: friendlyError(error),
+                          type: "error",
+                        })
+                      );
+                    }}
+                  >
+                    <HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} className="size-3" />
+                  </button>
+                </div>
               );
             })}
           </div>
@@ -410,175 +608,47 @@ export default function ConversationsPage() {
                 ) : null}
               </PopoverTrigger>
               <PopoverContent align="end" className="w-60">
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="conv-agent" className="text-xs">
-                    Agent
-                  </Label>
-                  <SelectField
-                    id="conv-agent"
-                    size="sm"
-                    value={agentFilter}
-                    onValueChange={setAgentFilter}
-                    options={[
-                      { value: "all", label: "All agents" },
-                      ...(agents ?? []).map((agent) => ({
-                        value: agent._id as string,
-                        label: agent.botName,
-                      })),
-                    ]}
-                  />
-                </div>
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="conv-channel" className="text-xs">
-                    Channel
-                  </Label>
-                  <SelectField
-                    id="conv-channel"
-                    size="sm"
-                    value={channelFilter}
-                    onValueChange={setChannelFilter}
-                    options={[
-                      { value: "all", label: "Every channel" },
-                      { value: "whatsapp", label: "Any WhatsApp number" },
-                      { value: "web", label: "Web chat" },
-                      { value: "instagram", label: "Any Instagram account" },
-                      { value: "messenger", label: "Any Facebook Page" },
-                      { value: "rcs", label: "Any RCS sender" },
-                      { value: "telegram", label: "Any Telegram bot" },
-                      ...(manyChannels ? (channels ?? []) : []).map((channel) => ({
-                        value: channel._id as string,
-                        label: channelLabel(channel),
-                      })),
-                    ]}
-                  />
-                </div>
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="conv-handling" className="text-xs">
-                    Answered by
-                  </Label>
-                  <SelectField
-                    id="conv-handling"
-                    size="sm"
-                    value={handlingFilter}
-                    onValueChange={setHandlingFilter}
-                    options={[
-                      { value: "all", label: "Anyone" },
-                      { value: "you", label: "Any team member" },
-                      ...(repliers ?? []).map((member) => ({
-                        value: member._id as string,
-                        label: member.name,
-                      })),
-                      { value: "agent", label: "The agent" },
-                    ]}
-                  />
-                </div>
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="conv-assignee" className="text-xs">
-                    Assigned to
-                  </Label>
-                  <SelectField
-                    id="conv-assignee"
-                    size="sm"
-                    value={assigneeFilter}
-                    onValueChange={setAssigneeFilter}
-                    options={[
-                      { value: "all", label: "Anyone" },
-                      ...(myMemberId ? [{ value: "me", label: "Me" }] : []),
-                      { value: "unassigned", label: "Nobody" },
-                      ...(team ?? [])
-                        .filter((member) => member._id !== myMemberId)
-                        .map((member) => ({ value: member._id as string, label: member.name })),
-                    ]}
-                  />
-                </div>
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="conv-stage" className="text-xs">
-                    Lead stage
-                  </Label>
-                  <SelectField
-                    id="conv-stage"
-                    size="sm"
-                    value={stageFilter}
-                    onValueChange={setStageFilter}
-                    options={[
-                      { value: "all", label: "Any stage" },
-                      ...(stages ?? []).map((stage) => ({
-                        value: stage._id as string,
-                        label: stage.name,
-                      })),
-                    ]}
-                  />
-                </div>
-                {tags && tags.length > 0 ? (
-                  <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="conv-tag" className="text-xs">
-                      Tag
-                    </Label>
-                    <SelectField
-                      id="conv-tag"
-                      size="sm"
-                      value={tagFilter}
-                      onValueChange={setTagFilter}
-                      options={[
-                        { value: "all", label: "Any tag" },
-                        ...tags.map((tag) => ({
-                          value: tag._id as string,
-                          label: tag.name,
-                        })),
-                      ]}
-                    />
-                  </div>
-                ) : null}
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="conv-activity" className="text-xs">
-                    Last message
-                  </Label>
-                  <SelectField
-                    id="conv-activity"
-                    size="sm"
-                    value={activityFilter}
-                    onValueChange={setActivityFilter}
-                    options={ACTIVITY_OPTIONS}
-                  />
-                </div>
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="conv-bots" className="text-xs">
-                    Bots
-                  </Label>
-                  <SelectField
-                    id="conv-bots"
-                    size="sm"
-                    value={botsFilter}
-                    onValueChange={setBotsFilter}
-                    options={[
-                      { value: "all", label: "Include bots" },
-                      { value: "hide", label: "Hide bots" },
-                      { value: "only", label: "Only bots" },
-                    ]}
-                  />
-                </div>
+                {filterFields("conv")}
                 {narrowed ? (
                   <Button
                     size="sm"
                     variant="ghost"
                     className="self-start"
-                    onClick={() => {
-                      setAgentFilter("all");
-                      setChannelFilter("all");
-                      setHandlingFilter("all");
-                      setAssigneeFilter("all");
-                      setStageFilter("all");
-                      setTagFilter("all");
-                      setActivityFilter("any");
-                      setBotsFilter("all");
-                    }}
+                    onClick={() => applyFilters({})}
                   >
                     Clear
                   </Button>
                 ) : null}
               </PopoverContent>
             </Popover>
-            <NewConversationDialog onStarted={setSelected} />
+            <Button
+              size="icon-lg"
+              variant="outline"
+              aria-label="Save filters as a tab"
+              title="Save filters as a tab"
+              className="shrink-0"
+              onClick={() => openTabDialog(null)}
+            >
+              <HugeiconsIcon icon={FilterAddIcon} strokeWidth={2} />
+            </Button>
+            <InboxTabDialog
+              key={tabDialog.key}
+              open={tabDialog.open}
+              onOpenChange={(open) => setTabDialog((prev) => ({ ...prev, open }))}
+              workspaceId={workspace._id}
+              editing={tabDialog.editing}
+              initial={current}
+              onSaved={(filters) => {
+                setStatusFilter("all");
+                applyFilters(filters);
+              }}
+              agents={agents ?? []}
+              channels={channels ?? []}
+              team={team ?? []}
+              myMemberId={myMemberId}
+              stages={stages ?? []}
+              tags={tags ?? []}
+            />
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto">

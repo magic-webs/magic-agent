@@ -816,6 +816,7 @@ export function ConversationDetail({
           workspaceId={workspaceId}
           replyingAs={replyingAs}
           channelType={conversation.channelType}
+          channelId={conversation.channelId}
           lastInboundAt={detail.lastInboundAt}
           windowClosed={detail.freeFormWindowClosed}
           neverWritten={detail.lastInboundAt === null}

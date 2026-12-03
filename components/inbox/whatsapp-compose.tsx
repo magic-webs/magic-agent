@@ -285,6 +285,7 @@ export function ComposeDialog({
   onClose,
   conversationId,
   workspaceId,
+  channelId,
   teamMemberId,
   pauseMinutes,
   windowClosed,
@@ -293,6 +294,7 @@ export function ComposeDialog({
   onClose: () => void;
   conversationId: Id<"conversations">;
   workspaceId: Id<"workspaces">;
+  channelId?: Id<"channels">;
   teamMemberId?: Id<"teamMembers">;
   pauseMinutes: number;
   windowClosed: boolean;
@@ -526,7 +528,7 @@ export function ComposeDialog({
   const sync = async () => {
     setSyncing(true);
     try {
-      const result = await syncTemplates({ workspaceId });
+      const result = await syncTemplates({ workspaceId, channelId });
       toast.add({
         title: "Templates synced",
         description: `${result.approved} of ${result.count} approved.`,

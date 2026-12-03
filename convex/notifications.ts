@@ -1064,12 +1064,15 @@ export const manualContext = internalQuery({
 
 /** The number to sync templates for, and where its business account is. */
 export const syncContext = internalQuery({
-  args: { workspaceId: v.id("workspaces") },
+  args: { workspaceId: v.id("workspaces"), channelId: v.optional(v.id("channels")) },
   handler: async (ctx, args) => {
     await requireWorkspace(ctx, args.workspaceId);
-    const settings = await settingsFor(ctx, args.workspaceId);
-    const sender = await senderFor(ctx, args.workspaceId, settings);
-    if (!sender?.whatsapp) return null;
+    const sender = args.channelId
+      ? await ctx.db.get("channels", args.channelId)
+      : await senderFor(ctx, args.workspaceId, await settingsFor(ctx, args.workspaceId));
+    if (!sender?.whatsapp || sender.workspaceId !== args.workspaceId || sender.type !== "whatsapp") {
+      return null;
+    }
     return {
       channelId: sender._id,
       apiBaseUrl: sender.whatsapp.apiBaseUrl,

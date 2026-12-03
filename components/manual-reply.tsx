@@ -215,6 +215,7 @@ export function ManualReply({
   workspaceId,
   replyingAs,
   channelType,
+  channelId,
   lastInboundAt,
   windowClosed,
   neverWritten,
@@ -225,6 +226,7 @@ export function ManualReply({
   conversationId: Id<"conversations">;
   workspaceId: Id<"workspaces">;
   channelType: ChannelKind;
+  channelId?: Id<"channels">;
   /** When the customer last wrote, which starts WhatsApp's 24-hour window. */
   lastInboundAt: number | null;
   /**
@@ -556,6 +558,7 @@ export function ManualReply({
           onClose={() => setComposing(null)}
           conversationId={conversationId}
           workspaceId={workspaceId}
+          channelId={channelId}
           teamMemberId={sendingAs ? (sendingAs as Id<"teamMembers">) : undefined}
           pauseMinutes={pauseMinutes}
           windowClosed={closed}

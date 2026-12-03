@@ -657,10 +657,11 @@ export const sendTestEmail = action({
 
 /** Pulls every template the panel holds for the sending number's account. */
 export const syncWhatsAppTemplates = action({
-  args: { workspaceId: v.id("workspaces") },
+  args: { workspaceId: v.id("workspaces"), channelId: v.optional(v.id("channels")) },
   handler: async (ctx, args): Promise<{ count: number; approved: number }> => {
     const config = await ctx.runQuery(internal.notifications.syncContext, {
       workspaceId: args.workspaceId,
+      channelId: args.channelId,
     });
     if (!config) {
       throw new ConvexError("Connect a WhatsApp number under Channels first.");

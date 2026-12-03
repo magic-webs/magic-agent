@@ -33,14 +33,6 @@ import {
 } from "@hugeicons/core-free-icons";
 import { useMarketingAction, useMarketingQuery } from "@/lib/marketing-backend";
 
-const OCCASION_LABELS: Record<string, string> = {
-  festival: "Festival",
-  birthday: "Birthday",
-  event: "Event reminder",
-  offer: "Offer",
-  general: "General",
-};
-
 const TEMPLATE_SKELETONS = [
   { name: "w-2/3", bubble: "h-28", meta: "w-40" },
   { name: "w-1/2", bubble: "h-36", meta: "w-32" },
@@ -56,7 +48,7 @@ function TemplateCardsSkeleton() {
             <div className="flex h-6 min-w-0 flex-1 items-center">
               <Skeleton className={cn("h-4", name)} />
             </div>
-            <Skeleton className="h-5 w-20 rounded-full" />
+            <Skeleton className="h-5 w-16 rounded-full" />
             <Skeleton className="h-5 w-16 rounded-full" />
           </div>
           <div className="rounded-md border border-border p-2.5">
@@ -200,10 +192,7 @@ export default function MarketingTemplatesPage() {
                 >
                   <HugeiconsIcon icon={Copy01Icon} strokeWidth={2} />
                 </Button>
-                <Badge variant="outline">{OCCASION_LABELS[template.occasion] ?? template.occasion}</Badge>
-                {template.category && template.category !== "marketing" ? (
-                  <Badge variant="outline">{CATEGORY_LABELS[template.category]}</Badge>
-                ) : null}
+                <Badge variant="outline">{CATEGORY_LABELS[template.category ?? "marketing"]}</Badge>
                 <Badge variant="secondary" className={templateStanding(template).className}>
                   {templateStanding(template).label}
                 </Badge>

@@ -287,7 +287,11 @@ export function SmartReview({
             {estimate ? (
               <ReachBreakdown
                 estimate={estimate}
-                filtered={draft.audience.excludeAudienceIds.length > 0 || Boolean(draft.audience.segments?.length)}
+                filtered={
+                  draft.audience.excludeAudienceIds.length > 0 ||
+                  Boolean(draft.audience.segments?.length) ||
+                  Boolean(draft.audience.excludeThreads)
+                }
               />
             ) : null}
             {estimate ? <PartialNote estimate={estimate} counting={counting} /> : null}

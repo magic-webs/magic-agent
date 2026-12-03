@@ -71,6 +71,7 @@ import {
   reachable,
   withBuiltIns,
 } from "./lib/audience";
+import { loadThreadMatch } from "./lib/threadAudience";
 import { audienceCountsFor } from "./lib/audienceCounts";
 import {
   cardRatio as cardRatioValidator,
@@ -973,6 +974,7 @@ export const previewContacts = query({
     const settings = await settingsFor(ctx, args.workspaceId);
     const known = knownCategories(settings);
     const records = await loadRecordMatch(ctx, args.workspaceId, args.audience);
+    const threads = await loadThreadMatch(ctx, args.workspaceId, args.audience);
     const contacts = await ctx.db
       .query("contacts")
       .withIndex("by_workspace", (q) => q.eq("workspaceId", args.workspaceId))
@@ -981,7 +983,7 @@ export const previewContacts = query({
     for (const contact of contacts) {
       if (found.length >= 20) break;
       if (!reachable(contact)) continue;
-      if (!(await inSelection(ctx, contact, args.audience, { known, now: args.now, records }))) continue;
+      if (!(await inSelection(ctx, contact, args.audience, { known, now: args.now, records, threads }))) continue;
       found.push(contact);
     }
     return found
@@ -1256,6 +1258,8 @@ export const audiencePage = internalQuery({
     const known = knownCategories(settings);
     const records =
       fromGuests || rollout ? undefined : await loadRecordMatch(ctx, args.workspaceId, args.audience);
+    const threads =
+      fromGuests || rollout ? undefined : await loadThreadMatch(ctx, args.workspaceId, args.audience);
 
     const contacts: Array<
       ReturnType<typeof personOf> & {
@@ -1274,6 +1278,7 @@ export const audiencePage = internalQuery({
           known,
           now: args.now ?? Date.now(),
           records,
+          threads,
         }))
       ) {
         continue;

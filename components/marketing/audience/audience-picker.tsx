@@ -15,6 +15,7 @@ import { MinusSignCircleIcon, Tick02Icon } from "@hugeicons/core-free-icons";
 import { cn } from "@/lib/utils";
 import { plural, type Category } from "./shared";
 import { useMarketingQuery } from "@/lib/marketing-backend";
+import { useCachedQuery } from "@/lib/use-cached-query";
 
 export type AudienceChoice = {
   audienceIds: Id<"audiences">[];
@@ -23,7 +24,21 @@ export type AudienceChoice = {
   excludeAudienceIds: Id<"audiences">[];
   segments?: string[];
   records?: RecordChoice[];
+  threads?: ThreadChoice;
+  excludeThreads?: ThreadChoice;
 };
+
+export type ThreadKey = "stages" | "tags" | "statuses" | "assignees" | "agents" | "channels";
+export type ThreadChoice = Partial<Record<ThreadKey, string[]>>;
+
+const hasThreads = (choice: ThreadChoice | undefined) =>
+  Object.values(choice ?? {}).some((values) => (values?.length ?? 0) > 0);
+
+function toggleThread(choice: ThreadChoice | undefined, key: ThreadKey, value: string) {
+  const next = { ...choice, [key]: toggle(choice?.[key] ?? [], value) };
+  if (!next[key]?.length) delete next[key];
+  return hasThreads(next) ? next : undefined;
+}
 
 export type RecordChoice = { bookId: Id<"recordBooks">; stages?: string[] };
 
@@ -39,7 +54,8 @@ export function isEveryone(choice: AudienceChoice) {
     choice.audienceIds.length === 0 &&
     choice.categories.length === 0 &&
     choice.tags.length === 0 &&
-    !choice.records?.length
+    !choice.records?.length &&
+    !hasThreads(choice.threads)
   );
 }
 
@@ -95,6 +111,23 @@ export function AudiencePicker({
   const audiences = useMarketingQuery(api.audience.list, { workspaceId: workspace._id });
   const summary = useMarketingQuery(api.audience.tags, { workspaceId: workspace._id });
   const books = useMarketingQuery(api.records.listBooks, { workspaceId: workspace._id });
+  const groups = useCachedQuery(api.audience.threadGroups, { workspaceId: workspace._id });
+  const threadGroups: Array<{ key: ThreadKey; label: string; options: NonNullable<typeof groups>["stages"] }> =
+    groups
+      ? [
+          { key: "stages" as const, label: "Lead stages", options: groups.stages },
+          { key: "tags" as const, label: "Lead tags", options: groups.tags },
+          { key: "statuses" as const, label: "Conversation status", options: groups.statuses },
+          { key: "assignees" as const, label: "Assigned to", options: groups.assignees },
+          { key: "agents" as const, label: "Agent", options: groups.agents },
+          ...(groups.channels.length > 1
+            ? [{ key: "channels" as const, label: "WhatsApp number", options: groups.channels }]
+            : []),
+        ].filter((group) => group.options.length > 0)
+      : [];
+  const leaveOutGroups = threadGroups.filter(
+    (group) => group.key === "stages" || group.key === "tags" || group.key === "statuses"
+  );
   const [mode, setMode] = useState<"everyone" | "some">(isEveryone(value) ? "everyone" : "some");
   const everyone = mode === "everyone";
   const nobody = !everyone && isEveryone(value);
@@ -131,7 +164,12 @@ export function AudiencePicker({
           if (next[0] === "everyone") {
             setMode("everyone");
             change(
-              { ...EVERYONE, excludeAudienceIds: value.excludeAudienceIds, segments: value.segments },
+              {
+                ...EVERYONE,
+                excludeAudienceIds: value.excludeAudienceIds,
+                excludeThreads: value.excludeThreads,
+                segments: value.segments,
+              },
               "everyone"
             );
           }
@@ -248,9 +286,35 @@ export function AudiencePicker({
               ) : null}
             </div>
           ) : null}
+          {threadGroups.map((group) => (
+            <div key={group.key} className="flex flex-col gap-1.5">
+              <p className="text-xs font-medium text-muted-foreground">{group.label}</p>
+              <div className="flex flex-wrap gap-1.5">
+                {group.options.map((option) => (
+                  <Chip
+                    key={option.value}
+                    active={(value.threads?.[group.key] ?? []).includes(option.value)}
+                    count={option.count}
+                    onClick={() =>
+                      change({ ...value, threads: toggleThread(value.threads, group.key, option.value) })
+                    }
+                  >
+                    {option.label}
+                  </Chip>
+                ))}
+              </div>
+            </div>
+          ))}
+          {hasThreads(value.threads) ? (
+            <p className="text-xs text-muted-foreground">
+              Matched on any of the person&apos;s conversations. Conversations marked as bots are left out.
+              {groups?.partial ? " Counted over the most recent 4,000 conversations." : ""}
+            </p>
+          ) : null}
           {nobody ? (
             <p className="text-xs text-destructive">
-              Pick at least one category, list, tag or record book, or switch to everyone subscribed.
+              Pick at least one category, list, tag, record book or conversation choice, or switch to everyone
+              subscribed.
             </p>
           ) : (
             <p className="text-xs text-muted-foreground">
@@ -283,28 +347,50 @@ export function AudiencePicker({
         ) : null}
       </div>
 
-      {audiences && audiences.length > 0 ? (
-        <div className="flex flex-col gap-1.5">
+      {(audiences && audiences.length > 0) || leaveOutGroups.length > 0 ? (
+        <div className="flex flex-col gap-2">
           <p className="text-xs font-medium text-muted-foreground">Leave out anyone on</p>
-          <div className="flex flex-wrap gap-1.5">
-            {audiences
-              .filter((audience) => !value.audienceIds.includes(audience._id))
-              .map((audience) => (
+          {audiences && audiences.length > 0 ? (
+            <div className="flex flex-wrap gap-1.5">
+              {audiences
+                .filter((audience) => !value.audienceIds.includes(audience._id))
+                .map((audience) => (
+                  <Chip
+                    key={audience._id}
+                    active={false}
+                    excluded={value.excludeAudienceIds.includes(audience._id)}
+                    onClick={() =>
+                      change({
+                        ...value,
+                        excludeAudienceIds: toggle(value.excludeAudienceIds, audience._id),
+                      })
+                    }
+                  >
+                    {audience.name}
+                  </Chip>
+                ))}
+            </div>
+          ) : null}
+          {leaveOutGroups.map((group) => (
+            <div key={group.key} className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs text-muted-foreground">{group.label}</span>
+              {group.options.map((option) => (
                 <Chip
-                  key={audience._id}
+                  key={option.value}
                   active={false}
-                  excluded={value.excludeAudienceIds.includes(audience._id)}
+                  excluded={(value.excludeThreads?.[group.key] ?? []).includes(option.value)}
                   onClick={() =>
                     change({
                       ...value,
-                      excludeAudienceIds: toggle(value.excludeAudienceIds, audience._id),
+                      excludeThreads: toggleThread(value.excludeThreads, group.key, option.value),
                     })
                   }
                 >
-                  {audience.name}
+                  {option.label}
                 </Chip>
               ))}
-          </div>
+            </div>
+          ))}
         </div>
       ) : null}
     </div>

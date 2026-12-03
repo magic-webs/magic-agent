@@ -23,6 +23,7 @@ import {
   type AudienceSize,
   type AudienceTotals,
 } from "./lib/audience";
+import { hasThreadChoice } from "./lib/threadAudience";
 import { isLocalDate, templateBlocker, zonedToInstant } from "./lib/marketing";
 import { eventKey, reportFor, statsFor } from "./lib/marketingStats";
 import { audienceSelection, variableFill } from "./schema/marketing";
@@ -289,7 +290,8 @@ export const save = mutation({
       audience:
         isEveryone(args.audience) &&
         args.audience.excludeAudienceIds.length === 0 &&
-        !args.audience.segments?.length
+        !args.audience.segments?.length &&
+        !hasThreadChoice(args.audience.excludeThreads)
         ? undefined
         : args.audience,
       ratePerMinute:

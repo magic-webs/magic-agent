@@ -24,6 +24,7 @@ import {
   normaliseTag,
   validityOf,
 } from "./lib/audience";
+import { threadGroupCounts } from "./lib/threadAudience";
 import schema from "./schema";
 import { audienceSelection } from "./schema/marketing";
 
@@ -193,6 +194,52 @@ export const size = query({
   handler: async (ctx, args) => {
     await requireArea(ctx, args.workspaceId, "marketing");
     return await measureAudience(ctx, args.workspaceId, args.audience, args.now);
+  },
+});
+
+/** The conversation-based choices a campaign can target, each with how many people it reaches. */
+export const threadGroups = query({
+  args: { workspaceId: v.id("workspaces") },
+  handler: async (ctx, args) => {
+    await requireArea(ctx, args.workspaceId, "marketing");
+    const [stages, tags, members, agents, channels, groups] = await Promise.all([
+      ctx.db.query("leadStages").withIndex("by_workspace", (q) => q.eq("workspaceId", args.workspaceId)).take(100),
+      ctx.db.query("leadTags").withIndex("by_workspace", (q) => q.eq("workspaceId", args.workspaceId)).take(200),
+      ctx.db.query("teamMembers").withIndex("by_workspace", (q) => q.eq("workspaceId", args.workspaceId)).take(200),
+      ctx.db.query("agents").withIndex("by_workspace", (q) => q.eq("workspaceId", args.workspaceId)).take(100),
+      ctx.db.query("channels").withIndex("by_workspace", (q) => q.eq("workspaceId", args.workspaceId)).take(50),
+      threadGroupCounts(ctx, args.workspaceId),
+    ]);
+    const option = (prefix: string) => (row: { _id: string; name: string }) => ({
+      value: row._id as string,
+      label: row.name,
+      count: groups.counts[`${prefix}:${row._id}`] ?? 0,
+    });
+    return {
+      partial: groups.partial,
+      stages: stages.sort((a, b) => a.position - b.position).map(option("stage")),
+      tags: tags.map(option("tag")),
+      statuses: [
+        { value: "open", label: "Open", count: groups.counts["status:open"] ?? 0 },
+        { value: "escalated", label: "Escalated", count: groups.counts["status:escalated"] ?? 0 },
+        { value: "closed", label: "Resolved", count: groups.counts["status:closed"] ?? 0 },
+      ],
+      assignees: [
+        ...members.filter((member) => member.status === "active").map(option("assignee")),
+        { value: "unassigned", label: "Unassigned", count: groups.counts["assignee:unassigned"] ?? 0 },
+      ],
+      agents: agents.map((agent) => option("agent")({ _id: agent._id, name: agent.botName })),
+      channels: channels
+        .filter((channel) => channel.type === "whatsapp")
+        .map((channel) =>
+          option("channel")({
+            _id: channel._id,
+            name: channel.whatsapp?.displayPhoneNumber
+              ? `${channel.name} · ${channel.whatsapp.displayPhoneNumber}`
+              : channel.name,
+          })
+        ),
+    };
   },
 });
 

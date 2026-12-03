@@ -5,7 +5,8 @@ import type { audienceCategory, audienceSelection } from "../schema/marketing";
 import { sentRecently } from "./marketingStats";
 import { isProperName } from "./contactClean";
 import { marketOf } from "./markets";
-import { inSegments } from "./segments";
+import { inSegments, type ThreadSets } from "./segments";
+import { hasThreadChoice, loadThreadMatch } from "./threadAudience";
 import { normalisePhone } from "./notifications";
 
 const SIZE_SCAN_CAP = 5000;
@@ -70,7 +71,7 @@ export function knownCategories(
 
 export type RecordMatch = { contactIds: Set<string>; phones: Set<string> };
 
-export type Scope = { known?: ReadonlySet<string>; now: number; records?: RecordMatch };
+export type Scope = { known?: ReadonlySet<string>; now: number; records?: RecordMatch; threads?: ThreadSets };
 
 export function isEveryone(selection: AudienceSelection | undefined): boolean {
   return (
@@ -78,7 +79,8 @@ export function isEveryone(selection: AudienceSelection | undefined): boolean {
     (selection.audienceIds.length === 0 &&
       selection.categories.length === 0 &&
       selection.tags.length === 0 &&
-      !selection.records?.length)
+      !selection.records?.length &&
+      !hasThreadChoice(selection.threads))
   );
 }
 
@@ -138,7 +140,9 @@ export async function inSelection(
   scope: Scope
 ): Promise<boolean> {
   if (!selection) return true;
-  if (!inSegments(contact, selection.segments, scope.now)) return false;
+  const threads = scope.threads ?? (await loadThreadMatch(ctx, contact.workspaceId, selection));
+  if (threads?.exclude.has(contact._id)) return false;
+  if (!inSegments(contact, selection.segments, scope.now, threads)) return false;
   const needsLists =
     selection.audienceIds.length > 0 || selection.excludeAudienceIds.length > 0;
   const lists = needsLists ? await membershipsOf(ctx, contact._id) : new Set();
@@ -146,6 +150,7 @@ export async function inSelection(
   if (isEveryone(selection)) return true;
   if (selection.categories.includes(categoryOf(contact, scope.known))) return true;
   if (contact.tags?.some((tag) => selection.tags.includes(tag))) return true;
+  if (threads?.include.has(contact._id)) return true;
   if (selection.records?.length) {
     const records =
       scope.records ?? (await loadRecordMatch(ctx, contact.workspaceId, selection));
@@ -179,10 +184,12 @@ export function matchesWith(
 ): boolean {
   const member = (id: Id<"audiences">) => sets.get(id)?.has(contact._id) ?? false;
   if (selection.excludeAudienceIds.some(member)) return false;
-  if (!inSegments(contact, selection.segments, scope.now)) return false;
+  if (scope.threads?.exclude.has(contact._id)) return false;
+  if (!inSegments(contact, selection.segments, scope.now, scope.threads)) return false;
   if (isEveryone(selection)) return true;
   if (selection.categories.includes(categoryOf(contact, scope.known))) return true;
   if (contact.tags?.some((tag) => selection.tags.includes(tag))) return true;
+  if (scope.threads?.include.has(contact._id)) return true;
   if (inRecords(contact, scope.records)) return true;
   return selection.audienceIds.some(member);
 }
@@ -212,6 +219,7 @@ export async function measureAudience(
     .take(SIZE_SCAN_CAP);
   const sets = await loadMemberSets(ctx, selection, SIZE_SCAN_CAP);
   const records = await loadRecordMatch(ctx, workspaceId, selection);
+  const threads = await loadThreadMatch(ctx, workspaceId, selection);
   const known = knownCategories(settings);
   let matched = 0;
   let notWhatsApp = 0;
@@ -221,7 +229,7 @@ export async function measureAudience(
   let capChecks = 0;
   const byMarket: Record<string, number> = {};
   for (const contact of contacts) {
-    if (!matchesWith(contact, selection, sets, { known, now, records })) continue;
+    if (!matchesWith(contact, selection, sets, { known, now, records, threads })) continue;
     matched++;
     if (contact.channelType !== "whatsapp") {
       notWhatsApp++;
@@ -286,13 +294,14 @@ export async function countAudiencePage(
   const cap = settings?.weeklyCap ?? 0;
   const known = knownCategories(settings);
   const records = await loadRecordMatch(ctx, workspaceId, selection);
+  const threads = await loadThreadMatch(ctx, workspaceId, selection);
   const page = await ctx.db
     .query("contacts")
     .withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId))
     .paginate({ numItems: COUNT_PAGE, cursor });
   const totals = emptyTotals();
   for (const contact of page.page) {
-    if (!(await inSelection(ctx, contact, selection, { known, now, records }))) continue;
+    if (!(await inSelection(ctx, contact, selection, { known, now, records, threads }))) continue;
     totals.matched++;
     if (contact.channelType !== "whatsapp") {
       totals.notWhatsApp++;
@@ -344,7 +353,8 @@ async function listsTotal(
     selection.audienceIds.length > 0 &&
     selection.categories.length === 0 &&
     selection.tags.length === 0 &&
-    !selection.records?.length;
+    !selection.records?.length &&
+    !hasThreadChoice(selection.threads);
   if (!listsOnly) return null;
   let total = 0;
   for (const id of selection.audienceIds) {

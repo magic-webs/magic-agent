@@ -581,7 +581,8 @@ export function CampaignDialog({
         touches: draft.touches,
         audience: isEveryone(draft.audience) &&
           draft.audience.excludeAudienceIds.length === 0 &&
-          !draft.audience.segments?.length
+          !draft.audience.segments?.length &&
+          !draft.audience.excludeThreads
           ? undefined
           : draft.audience,
         segments: draft.touches.map((offset) => ({

@@ -3,12 +3,23 @@ import { v } from "convex/values";
 import { deliveryStatus, kvPair } from "./validators";
 import { cardRatio, headerMedia, templateButton, templateCard } from "../lib/templateParts";
 
+export const threadChoice = v.object({
+  stages: v.optional(v.array(v.string())),
+  tags: v.optional(v.array(v.string())),
+  statuses: v.optional(v.array(v.string())),
+  assignees: v.optional(v.array(v.string())),
+  agents: v.optional(v.array(v.string())),
+  channels: v.optional(v.array(v.string())),
+});
+
 export const audienceSelection = v.object({
   audienceIds: v.array(v.id("audiences")),
   categories: v.array(v.string()),
   tags: v.array(v.string()),
   excludeAudienceIds: v.array(v.id("audiences")),
   segments: v.optional(v.array(v.string())),
+  threads: v.optional(threadChoice),
+  excludeThreads: v.optional(threadChoice),
   records: v.optional(
     v.array(
       v.object({

@@ -7,6 +7,8 @@ import { refreshContactSearch } from "../lib/inbox";
 import { appendNote, mergeFields } from "../lib/contactClean";
 import { EVERYONE, isBuiltIn, loadRecordMatch, validityOf } from "../lib/audience";
 import { kvPair } from "../schema/validators";
+import { threadChoice } from "../schema/marketing";
+import { loadThreadMatch } from "../lib/threadAudience";
 
 const MAX_IDS = 500;
 
@@ -56,6 +58,23 @@ export const recordMatch = internalQuery({
   handler: async (ctx, args) => {
     const match = await loadRecordMatch(ctx, args.workspaceId, { ...EVERYONE, records: args.records });
     return { contactIds: [...(match?.contactIds ?? [])], phones: [...(match?.phones ?? [])] };
+  },
+});
+
+export const threadMatch = internalQuery({
+  args: {
+    workspaceId: v.id("workspaces"),
+    threads: v.optional(threadChoice),
+    excludeThreads: v.optional(threadChoice),
+    segments: v.optional(v.array(v.string())),
+  },
+  handler: async (ctx, args) => {
+    const match = await loadThreadMatch(ctx, args.workspaceId, args);
+    return {
+      include: [...(match?.include ?? [])],
+      exclude: [...(match?.exclude ?? [])],
+      segments: Object.fromEntries(Object.entries(match?.segments ?? {}).map(([key, set]) => [key, [...set]])),
+    };
   },
 });
 

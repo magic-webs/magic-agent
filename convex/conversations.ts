@@ -1,5 +1,5 @@
 import { ConvexError, v } from "convex/values";
-import { paginationOptsValidator } from "convex/server";
+import { paginationOptsValidator, type IndexRange } from "convex/server";
 import type { ObjectType } from "convex/values";
 import { filter as filterRows } from "convex-helpers/server/filter";
 import {
@@ -183,6 +183,8 @@ async function limitedCounts(
   return totals;
 }
 
+const PAGE_SCAN_LIMIT = 300;
+
 export async function inboxPage(
   ctx: QueryCtx,
   args: ObjectType<typeof inboxArgs>,
@@ -210,6 +212,10 @@ export async function inboxPage(
           ? { member: limit.memberId }
           : null;
   const channelType = args.channelType;
+  const until = args.until;
+  const upTo = <R extends IndexRange & { lt(field: "lastMessageAt", value: number): IndexRange }>(
+    range: R
+  ): IndexRange => (until ? range.lt("lastMessageAt", until) : range);
 
   const conversations = ctx.db.query("conversations");
   const range = term
@@ -230,35 +236,41 @@ export async function inboxPage(
       : status
         ? conversations
             .withIndex("by_workspace_status_marketingOnly_lastMessageAt", (q) =>
-              q
-                .eq("workspaceId", workspaceId)
-                .eq("status", status)
-                .eq("marketingOnly", undefined)
-                .gte("lastMessageAt", since)
+              upTo(
+                q
+                  .eq("workspaceId", workspaceId)
+                  .eq("status", status)
+                  .eq("marketingOnly", undefined)
+                  .gte("lastMessageAt", since)
+              )
             )
             .order("desc")
         : byAssignee
           ? conversations
               .withIndex("by_workspace_assignedMemberId_lastMessageAt", (q) =>
-                q
-                  .eq("workspaceId", workspaceId)
-                  .eq("assignedMemberId", byAssignee.member)
-                  .gte("lastMessageAt", since)
+                upTo(
+                  q
+                    .eq("workspaceId", workspaceId)
+                    .eq("assignedMemberId", byAssignee.member)
+                    .gte("lastMessageAt", since)
+                )
               )
               .order("desc")
           : channelType
             ? conversations
                 .withIndex("by_workspace_marketingOnly_channelType_lastMessageAt", (q) =>
-                  q
-                    .eq("workspaceId", workspaceId)
-                    .eq("marketingOnly", undefined)
-                    .eq("channelType", channelType)
-                    .gte("lastMessageAt", since)
+                  upTo(
+                    q
+                      .eq("workspaceId", workspaceId)
+                      .eq("marketingOnly", undefined)
+                      .eq("channelType", channelType)
+                      .gte("lastMessageAt", since)
+                  )
                 )
                 .order("desc")
             : conversations
                 .withIndex("by_workspace_marketingOnly_lastMessageAt", (q) =>
-                  q.eq("workspaceId", workspaceId).eq("marketingOnly", undefined).gte("lastMessageAt", since)
+                  upTo(q.eq("workspaceId", workspaceId).eq("marketingOnly", undefined).gte("lastMessageAt", since))
                 )
                 .order("desc");
 
@@ -266,7 +278,7 @@ export async function inboxPage(
     // A thread a send opened stays out until the person answers it.
     const all = [q.neq(q.field("marketingOnly"), true)];
     if (term && since) all.push(q.gte(q.field("lastMessageAt"), since));
-    if (args.until) all.push(q.lt(q.field("lastMessageAt"), args.until));
+    if (until && (term || unread)) all.push(q.lt(q.field("lastMessageAt"), until));
     if (unread) {
       if (term) all.push(q.eq(q.field("lastMessageRole"), "user"));
       if (status) all.push(q.eq(q.field("status"), status));
@@ -314,8 +326,9 @@ export async function inboxPage(
         ).paginate({
           ...args.paginationOpts,
           numItems: Math.max(args.paginationOpts.numItems, 300),
+          maximumRowsRead: PAGE_SCAN_LIMIT,
         })
-      : filtered.paginate(args.paginationOpts)
+      : filtered.paginate({ ...args.paginationOpts, maximumRowsRead: PAGE_SCAN_LIMIT })
   );
 
   return { ...result, page: await inboxRows(ctx, workspaceId, result.page) };

@@ -34,6 +34,14 @@ export function voiceIdFor(agent: { voiceId?: string; gender?: "male" | "female"
   return agent.gender === "male" ? "JBFqnCBsd6RMkjVDRZzb" : "21m00Tcm4TlvDq8ikWAM";
 }
 
+export const MP3_BYTES_PER_SECOND = 16_000;
+
+export function approvalLine(change: string, waiting: number): string {
+  const more = waiting > 1 ? ` and ${waiting - 1} more ${waiting === 2 ? "change" : "changes"}` : "";
+  const what = change.replace(/[.\s]+$/, "");
+  return `I need your go-ahead to ${what.charAt(0).toLowerCase()}${what.slice(1)}${more}. Say yes to go ahead, or no to skip.`;
+}
+
 export function spokenText(text: string): string {
   return text
     .replace(/```[\s\S]*?```/g, " ")

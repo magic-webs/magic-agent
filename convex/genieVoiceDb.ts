@@ -41,6 +41,11 @@ export const check = internalQuery({
   },
 });
 
+export const remaining = internalQuery({
+  args: { workspaceId: v.id("workspaces") },
+  handler: async (ctx, args) => allowanceOf(await usedSeconds(ctx, args.workspaceId)).remainingSeconds,
+});
+
 export const spend = internalMutation({
   args: { workspaceId: v.id("workspaces"), seconds: v.number() },
   handler: async (ctx, args) => {

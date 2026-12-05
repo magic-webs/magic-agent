@@ -31,6 +31,7 @@ export const genieTables = {
     status: genieStatus,
     autoApprove: v.boolean(),
     voice: v.optional(v.boolean()),
+    voiceRun: v.optional(v.number()),
     pinned: v.optional(v.boolean()),
     run: v.number(),
     error: v.optional(v.string()),
@@ -55,6 +56,15 @@ export const genieTables = {
   })
     .index("by_thread", ["threadId"])
     .index("by_tool_call", ["threadId", "toolCallId"]),
+
+  genieClips: defineTable({
+    threadId: v.id("genieThreads"),
+    run: v.number(),
+    index: v.number(),
+    text: v.string(),
+    audioKey: v.optional(v.string()),
+    createdAt: v.number(),
+  }).index("by_run", ["threadId", "run", "index"]),
 
   genieVoiceUsage: defineTable({
     workspaceId: v.id("workspaces"),

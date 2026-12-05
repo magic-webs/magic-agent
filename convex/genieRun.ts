@@ -1,10 +1,14 @@
 "use node";
 
 import { v } from "convex/values";
-import { generateText, isStepCount, tool, type ModelMessage, type ToolSet } from "ai";
+import { generateText, isStepCount, streamText, tool, type ModelMessage, type ToolSet } from "ai";
 import { z } from "zod";
-import { internalAction } from "./_generated/server";
+import { internalAction, type ActionCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
+import { newFileKey, r2 } from "./lib/files";
+import { toSpeech } from "./lib/speech";
+import { GENIE_VOICE_ID, MP3_BYTES_PER_SECOND, approvalLine, spokenText } from "./lib/voices";
 import { aiGateway, gatewayOptions } from "./lib/gateway";
 import { DEFAULT_CHAT_MODEL } from "./lib/shared";
 import { parseSubject } from "./lib/auth";
@@ -19,6 +23,9 @@ const TOKEN_TTL_S = 15 * 60;
 const KEEP_MESSAGES = 60;
 const MEMORY_RESULT_CHARS = 6_000;
 const SHOWN_CHARS = 1_500;
+const CLIP_CHARS = 60;
+const LONGEST_CLIP_CHARS = 320;
+const CLIPS_KEPT_MS = 10 * 60_000;
 
 /** Upload addresses are useless to a model that cannot PUT; files arrive already uploaded. */
 const HIDDEN_TOOLS = new Set(["create_upload_url", "list_workspaces"]);
@@ -123,6 +130,7 @@ function instructionsFor(
     ...(voice
       ? [
           "- The user is talking to you by voice and hears your reply read aloud. Answer in one to three short spoken sentences, plain text only: no Markdown, lists, links or ids. Offer more detail only if they ask.",
+          "- Before you call a tool, say one short line of what you are doing, like 'Let me check your leads.', so the user is not left in silence. Then answer without repeating it.",
         ]
       : []),
     "",
@@ -239,6 +247,76 @@ function resultRows(messages: ModelMessage[]): ActionRow[] {
   return rows;
 }
 
+function speaker(
+  ctx: ActionCtx,
+  where: { threadId: Id<"genieThreads">; run: number; workspaceId: Id<"workspaces"> },
+  seconds: number
+) {
+  let buffer = "";
+  let index = 0;
+  let left = seconds;
+  const jobs: Promise<void>[] = [];
+
+  const say = (raw: string) => {
+    const text = spokenText(raw);
+    if (!text) return;
+    const at = index++;
+    jobs.push(
+      (async () => {
+        let audioKey: string | undefined;
+        if (left > 0) {
+          try {
+            const speech = await toSpeech(text, GENIE_VOICE_ID);
+            audioKey = await r2.store(ctx, speech.bytes, {
+              key: newFileKey("speech", where.workspaceId),
+              type: speech.mediaType,
+            });
+            const spent = speech.bytes.byteLength / MP3_BYTES_PER_SECOND;
+            left -= spent;
+            await ctx.runMutation(internal.genieVoiceDb.spend, {
+              workspaceId: where.workspaceId,
+              seconds: spent,
+            });
+          } catch (error) {
+            console.error("genie: clip not spoken", error);
+          }
+        }
+        await ctx.runMutation(internal.genie.addClip, {
+          threadId: where.threadId,
+          run: where.run,
+          index: at,
+          text,
+          audioKey,
+        });
+      })().catch((error: unknown) => console.error("genie: clip lost", error))
+    );
+  };
+
+  const cut = () => {
+    const ends = [...buffer.matchAll(/[.!?…]+["')\]]*\s+|\n+/g)];
+    const enough = index === 0 ? 1 : CLIP_CHARS;
+    const end = ends.find((match) => match.index + match[0].length >= enough);
+    let at = end ? end.index + end[0].length : 0;
+    if (!at && buffer.length > LONGEST_CLIP_CHARS) at = buffer.lastIndexOf(" ") + 1;
+    if (!at) return;
+    say(buffer.slice(0, at));
+    buffer = buffer.slice(at);
+  };
+
+  return {
+    push(delta: string) {
+      buffer += delta;
+      cut();
+    },
+    flush() {
+      say(buffer);
+      buffer = "";
+    },
+    say,
+    done: () => Promise.all(jobs),
+  };
+}
+
 export const run = internalAction({
   args: { threadId: v.id("genieThreads"), run: v.number() },
   handler: async (ctx, args) => {
@@ -276,27 +354,58 @@ export const run = internalAction({
       mint: () => signAccessToken(context.subject, TOKEN_TTL_S),
     };
 
+    const voice = context.speak
+      ? speaker(
+          ctx,
+          { threadId: args.threadId, run: args.run, workspaceId: context.workspace._id },
+          await ctx.runQuery(internal.genieVoiceDb.remaining, { workspaceId: context.workspace._id })
+        )
+      : null;
+
     try {
       const autoApprove = context.autoApprove;
-      const ask = async () =>
-        generateText({
-          model: aiGateway()(MODEL),
-          providerOptions: await gatewayOptions(ctx, MODEL),
-          instructions: instructionsFor(context.workspace, autoApprove, context.voice),
-          messages: hydrate(history),
-          tools: buildTools(context.workspace.slug),
-          toolApproval: ({ toolCall }) => {
-            if (isReadOnly(toolCall.toolName)) return undefined;
-            if (isDestructive(toolCall.toolName) || !autoApprove) return "user-approval";
-            return undefined;
-          },
-          stopWhen: isStepCount(MAX_STEPS),
-          timeout: { totalMs: 8 * 60_000 },
-          temperature: 0.3,
-          onStepEnd: async (step) => {
-            await record(rowsFrom(step.content as never));
-          },
-        });
+      const options = async () => ({
+        model: aiGateway()(MODEL),
+        providerOptions: await gatewayOptions(ctx, MODEL),
+        instructions: instructionsFor(context.workspace, autoApprove, context.voice),
+        messages: hydrate(history),
+        tools: buildTools(context.workspace.slug),
+        toolApproval: ({ toolCall }: { toolCall: { toolName: string } }) => {
+          if (isReadOnly(toolCall.toolName)) return undefined;
+          if (isDestructive(toolCall.toolName) || !autoApprove) return "user-approval" as const;
+          return undefined;
+        },
+        stopWhen: isStepCount(MAX_STEPS),
+        timeout: { totalMs: 8 * 60_000 },
+        temperature: 0.3,
+        onStepEnd: async (step: { content: unknown }) => {
+          await record(rowsFrom(step.content as never));
+        },
+      });
+      const ask = async () => {
+        if (!voice) {
+          const done = await generateText(await options());
+          return {
+            text: done.text,
+            content: done.content,
+            responseMessages: done.responseMessages,
+            totalUsage: done.totalUsage,
+          };
+        }
+        const streaming = streamText(await options());
+        for await (const part of streaming.stream) {
+          if (part.type === "text-delta") voice.push(part.text);
+          else if (part.type === "text-end" || part.type === "finish-step") voice.flush();
+          else if (part.type === "error") throw part.error;
+        }
+        voice.flush();
+        return {
+          text: await streaming.text,
+          content: await streaming.content,
+          responseMessages: await streaming.responseMessages,
+          totalUsage: await streaming.totalUsage,
+        };
+      };
       const result = (await runWithIdentity(identity, ask)) as Awaited<ReturnType<typeof ask>>;
 
       await ctx.runMutation(internal.usage.record, {
@@ -314,6 +423,14 @@ export const run = internalAction({
       );
       await record(rowsFrom(result.content as never));
 
+      if (voice) {
+        const asks = result.content.filter(
+          (part) => part.type === "tool-approval-request" && !part.isAutomatic
+        ) as { toolCall: { toolName: string } }[];
+        if (asks.length) voice.say(approvalLine(titleOf(asks[0].toolCall.toolName), asks.length));
+        await voice.done();
+      }
+
       const messages = compact([...history, ...(result.responseMessages as ModelMessage[])]);
       await finish({
         messages: JSON.stringify(messages),
@@ -322,9 +439,16 @@ export const run = internalAction({
       });
     } catch (error) {
       console.error("genie: run failed", error);
+      await voice?.done();
       await finish({
         status: "failed",
         error: "Genie could not finish that. Try again in a moment.",
+      });
+    }
+    if (voice) {
+      await ctx.scheduler.runAfter(CLIPS_KEPT_MS, internal.genie.dropClips, {
+        threadId: args.threadId,
+        before: args.run + 1,
       });
     }
     return null;

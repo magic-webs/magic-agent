@@ -4,9 +4,8 @@ import { ConvexError, v } from "convex/values";
 import { action } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { hear, logHearing, toSpeech } from "./lib/speech";
-import { GENIE_VOICE_ID, spokenText } from "./lib/voices";
-
-const MP3_BYTES_PER_SECOND = 16_000;
+import type { Id } from "./_generated/dataModel";
+import { GENIE_VOICE_ID, MP3_BYTES_PER_SECOND, approvalLine, spokenText } from "./lib/voices";
 const MAX_TURN_SECONDS = 60;
 const FIRST_PART_CHARS = 140;
 const PART_CHARS = 420;
@@ -30,11 +29,49 @@ export const transcribe = action({
   },
 });
 
-function approvalLine(change: string, waiting: number): string {
-  const more = waiting > 1 ? ` and ${waiting - 1} more ${waiting === 2 ? "change" : "changes"}` : "";
-  const what = change.replace(/[.\s]+$/, "");
-  return `I need your go-ahead to ${what.charAt(0).toLowerCase()}${what.slice(1)}${more}. Say yes to go ahead, or no to skip.`;
-}
+type Turn = { text: string; threadId: Id<"genieThreads"> | null; run: number | null };
+
+export const ask = action({
+  args: {
+    workspaceId: v.id("workspaces"),
+    threadId: v.optional(v.id("genieThreads")),
+    audio: v.optional(v.bytes()),
+    seconds: v.optional(v.number()),
+    approve: v.optional(v.boolean()),
+  },
+  handler: async (ctx, args): Promise<Turn> => {
+    const { workspaceId, threadId } = args;
+    if (!args.audio) {
+      if (args.approve === undefined || !threadId) throw new ConvexError("Say something first.");
+      await ctx.runQuery(internal.genieVoiceDb.check, { workspaceId });
+      const turn = await ctx.runMutation(internal.genie.voiceTurn, {
+        workspaceId,
+        threadId,
+        approve: args.approve,
+      });
+      return { text: "", ...turn };
+    }
+    const audio = args.audio;
+    const [, heard] = await Promise.all([
+      ctx.runQuery(internal.genieVoiceDb.check, { workspaceId }),
+      hear(audio),
+    ]);
+    const spoken = heard.seconds ?? Math.min(Math.max(args.seconds ?? 0, 0), MAX_TURN_SECONDS);
+    const billed = Promise.all([
+      ctx.runMutation(internal.genieVoiceDb.spend, { workspaceId, seconds: spoken }),
+      logHearing(ctx, { workspaceId }, spoken, audio.byteLength),
+    ]);
+    if (!heard.text) {
+      await billed;
+      return { text: "", threadId: threadId ?? null, run: null };
+    }
+    const [turn] = await Promise.all([
+      ctx.runMutation(internal.genie.voiceTurn, { workspaceId, threadId, text: heard.text }),
+      billed,
+    ]);
+    return { text: heard.text, ...turn };
+  },
+});
 
 function split(text: string): string[] {
   const sentences = text.match(/[^.!?]+(?:[.!?]+["')\]]*|$)\s*/g) ?? [text];

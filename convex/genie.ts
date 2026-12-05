@@ -1,11 +1,11 @@
-import { ConvexError, v } from "convex/values";
+import { ConvexError, v, type Infer } from "convex/values";
 import { internalQuery, query, type QueryCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, mutation } from "./functions";
 import type { MutationCtx } from "./_generated/server";
 import { AuthError, getPrincipal, principalKey, requireArea, requireWorkspace } from "./lib/auth";
-import { fileUrl, requireOwnKey } from "./lib/files";
+import { fileUrl, r2, requireOwnKey } from "./lib/files";
 import { chargeGenieWish, refund } from "./lib/charge";
 import { genieBlock } from "./lib/wallet";
 import { genieActionState, genieAttachment, genieStatus } from "./schema/genie";
@@ -90,11 +90,13 @@ async function answerApprovals(
 async function startRun(
   ctx: MutationCtx,
   thread: Doc<"genieThreads">,
-  patch: Partial<Doc<"genieThreads">> = {}
+  patch: Partial<Doc<"genieThreads">> = {},
+  speak = false
 ) {
   const run = thread.run + 1;
   await ctx.db.patch("genieThreads", thread._id, {
     ...patch,
+    ...(speak ? { voice: true, voiceRun: run } : {}),
     status: "working",
     run,
     error: undefined,
@@ -104,6 +106,7 @@ async function startRun(
     threadId: thread._id,
     run,
   });
+  return run;
 }
 
 export const threads = query({
@@ -161,6 +164,116 @@ export const thread = query({
   },
 });
 
+type SendArgs = {
+  workspaceId: Id<"workspaces">;
+  threadId?: Id<"genieThreads">;
+  text: string;
+  attachments?: Infer<typeof genieAttachment>[];
+  autoApprove?: boolean;
+  voice?: boolean;
+};
+
+async function sendText(ctx: MutationCtx, args: SendArgs, speak = false) {
+  const principal = await requireArea(ctx, args.workspaceId, "genie", "edit");
+  const identity = await ctx.auth.getUserIdentity();
+  if (!identity) throw new AuthError("Sign in to continue.");
+
+  const text = args.text.trim().slice(0, MAX_TEXT);
+  const attachments = (args.attachments ?? []).slice(0, MAX_ATTACHMENTS);
+  if (!text && attachments.length === 0) {
+    throw new ConvexError("Ask Genie something first.");
+  }
+  for (const file of attachments) {
+    requireOwnKey(file.key, "knowledge", args.workspaceId);
+  }
+  const blocked = await genieBlock(ctx, args.workspaceId);
+  if (blocked) throw new ConvexError(blocked);
+
+  let thread: Doc<"genieThreads">;
+  if (args.threadId) {
+    thread = await requireThread(ctx, args.threadId);
+    if (thread.workspaceId !== args.workspaceId) {
+      throw new ConvexError("That Genie chat belongs to another workspace.");
+    }
+    if (thread.status === "working") {
+      throw new ConvexError("Genie is still working on your last request.");
+    }
+  } else {
+    const now = Date.now();
+    const title = (text || attachments[0]?.name || "New chat").replace(/\s+/g, " ");
+    const id = await ctx.db.insert("genieThreads", {
+      workspaceId: args.workspaceId,
+      owner: principalKey(principal),
+      subject: identity.subject,
+      title: title.length > 60 ? `${title.slice(0, 59)}…` : title,
+      status: "idle",
+      autoApprove: args.autoApprove ?? false,
+      run: 0,
+      updatedAt: now,
+    });
+    thread = (await ctx.db.get("genieThreads", id))!;
+  }
+
+  const memory = await readMemory(ctx, thread._id);
+  if (thread.status === "waiting") {
+    const waiting = await pendingActions(ctx, thread._id);
+    for (const item of waiting) {
+      if (item.state === "pending") {
+        await ctx.db.patch("genieItems", item._id, { state: "declined" });
+        item.state = "declined";
+      }
+    }
+    await answerApprovals(
+      ctx,
+      waiting,
+      memory.messages,
+      "The user moved on without approving this."
+    );
+  }
+
+  const files = attachments.map(
+    (file) => `- ${file.name} (${file.mime}) — fileKey: ${file.key}`
+  );
+  const body = files.length
+    ? `${text}\n\nAttached files, already uploaded to the knowledge folder:\n${files.join("\n")}`
+    : text;
+  const images = attachments.filter((file) => file.mime.startsWith("image/"));
+  memory.messages.push({
+    role: "user",
+    content: images.length
+      ? [
+          { type: "text", text: body },
+          ...images.map((file) => ({
+            type: "image",
+            image: fileUrl(file.key),
+            mediaType: file.mime,
+          })),
+        ]
+      : body,
+  });
+  await writeMemory(ctx, thread._id, memory.row, memory.messages);
+
+  await ctx.db.insert("genieItems", {
+    threadId: thread._id,
+    kind: "user",
+    text,
+    ...(attachments.length ? { attachments } : {}),
+    createdAt: Date.now(),
+  });
+
+  const wishEventId = await chargeGenieWish(ctx, {
+    workspaceId: args.workspaceId,
+    preview: text || attachments[0]?.name,
+  });
+  const run = await startRun(
+    ctx,
+    thread,
+    { subject: identity.subject, wishEventId, voice: args.voice ? true : undefined },
+    speak
+  );
+  return { threadId: thread._id, run };
+}
+
 export const send = mutation({
   args: {
     workspaceId: v.id("workspaces"),
@@ -170,105 +283,7 @@ export const send = mutation({
     autoApprove: v.optional(v.boolean()),
     voice: v.optional(v.boolean()),
   },
-  handler: async (ctx, args) => {
-    const principal = await requireArea(ctx, args.workspaceId, "genie", "edit");
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity) throw new AuthError("Sign in to continue.");
-
-    const text = args.text.trim().slice(0, MAX_TEXT);
-    const attachments = (args.attachments ?? []).slice(0, MAX_ATTACHMENTS);
-    if (!text && attachments.length === 0) {
-      throw new ConvexError("Ask Genie something first.");
-    }
-    for (const file of attachments) {
-      requireOwnKey(file.key, "knowledge", args.workspaceId);
-    }
-    const blocked = await genieBlock(ctx, args.workspaceId);
-    if (blocked) throw new ConvexError(blocked);
-
-    let thread: Doc<"genieThreads">;
-    if (args.threadId) {
-      thread = await requireThread(ctx, args.threadId);
-      if (thread.workspaceId !== args.workspaceId) {
-        throw new ConvexError("That Genie chat belongs to another workspace.");
-      }
-      if (thread.status === "working") {
-        throw new ConvexError("Genie is still working on your last request.");
-      }
-    } else {
-      const now = Date.now();
-      const title = (text || attachments[0]?.name || "New chat").replace(/\s+/g, " ");
-      const id = await ctx.db.insert("genieThreads", {
-        workspaceId: args.workspaceId,
-        owner: principalKey(principal),
-        subject: identity.subject,
-        title: title.length > 60 ? `${title.slice(0, 59)}…` : title,
-        status: "idle",
-        autoApprove: args.autoApprove ?? false,
-        run: 0,
-        updatedAt: now,
-      });
-      thread = (await ctx.db.get("genieThreads", id))!;
-    }
-
-    const memory = await readMemory(ctx, thread._id);
-    if (thread.status === "waiting") {
-      const waiting = await pendingActions(ctx, thread._id);
-      for (const item of waiting) {
-        if (item.state === "pending") {
-          await ctx.db.patch("genieItems", item._id, { state: "declined" });
-          item.state = "declined";
-        }
-      }
-      await answerApprovals(
-        ctx,
-        waiting,
-        memory.messages,
-        "The user moved on without approving this."
-      );
-    }
-
-    const files = attachments.map(
-      (file) => `- ${file.name} (${file.mime}) — fileKey: ${file.key}`
-    );
-    const body = files.length
-      ? `${text}\n\nAttached files, already uploaded to the knowledge folder:\n${files.join("\n")}`
-      : text;
-    const images = attachments.filter((file) => file.mime.startsWith("image/"));
-    memory.messages.push({
-      role: "user",
-      content: images.length
-        ? [
-            { type: "text", text: body },
-            ...images.map((file) => ({
-              type: "image",
-              image: fileUrl(file.key),
-              mediaType: file.mime,
-            })),
-          ]
-        : body,
-    });
-    await writeMemory(ctx, thread._id, memory.row, memory.messages);
-
-    await ctx.db.insert("genieItems", {
-      threadId: thread._id,
-      kind: "user",
-      text,
-      ...(attachments.length ? { attachments } : {}),
-      createdAt: Date.now(),
-    });
-
-    const wishEventId = await chargeGenieWish(ctx, {
-      workspaceId: args.workspaceId,
-      preview: text || attachments[0]?.name,
-    });
-    await startRun(ctx, thread, {
-      subject: identity.subject,
-      wishEventId,
-      voice: args.voice ? true : undefined,
-    });
-    return thread._id;
-  },
+  handler: async (ctx, args) => (await sendText(ctx, args)).threadId,
 });
 
 export const decide = mutation({
@@ -278,28 +293,62 @@ export const decide = mutation({
     approve: v.boolean(),
   },
   handler: async (ctx, args) => {
-    const thread = await requireThread(ctx, args.threadId);
-    if (thread.status !== "waiting") return null;
-
-    const waiting = await pendingActions(ctx, thread._id);
-    for (const item of waiting) {
-      if (item.state !== "pending") continue;
-      if (args.itemId && item._id !== args.itemId) continue;
-      const state = args.approve ? ("approved" as const) : ("declined" as const);
-      await ctx.db.patch("genieItems", item._id, { state });
-      item.state = state;
-    }
-    if (waiting.some((item) => item.state === "pending")) return null;
-
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity) throw new AuthError("Sign in to continue.");
-    const memory = await readMemory(ctx, thread._id);
-    await answerApprovals(ctx, waiting, memory.messages, "The user declined this.");
-    await writeMemory(ctx, thread._id, memory.row, memory.messages);
-    await startRun(ctx, thread, { subject: identity.subject });
+    await decideAll(ctx, args);
     return null;
   },
 });
+
+const YES = /^(yes|yeah|yep|yup|sure|ok|okay|go ahead|do it|approve|confirm|haan|han|ha)\b/i;
+const NO = /^(no|nope|don't|do not|cancel|skip|decline|nahi|nah)\b/i;
+
+export const voiceTurn = internalMutation({
+  args: {
+    workspaceId: v.id("workspaces"),
+    threadId: v.optional(v.id("genieThreads")),
+    text: v.optional(v.string()),
+    approve: v.optional(v.boolean()),
+  },
+  handler: async (ctx, args): Promise<{ threadId: Id<"genieThreads">; run: number | null }> => {
+    let approve = args.approve;
+    const text = args.text?.trim() ?? "";
+    if (args.threadId && approve === undefined) {
+      const thread = await requireThread(ctx, args.threadId);
+      if (thread.status === "waiting" && (YES.test(text) || NO.test(text))) approve = YES.test(text);
+    }
+    if (approve !== undefined) {
+      if (!args.threadId) throw new ConvexError("There is nothing waiting for an answer.");
+      const run = await decideAll(ctx, { threadId: args.threadId, approve }, true);
+      return { threadId: args.threadId, run };
+    }
+    return await sendText(ctx, { workspaceId: args.workspaceId, threadId: args.threadId, text, voice: true }, true);
+  },
+});
+
+async function decideAll(
+  ctx: MutationCtx,
+  args: { threadId: Id<"genieThreads">; itemId?: Id<"genieItems">; approve: boolean },
+  speak = false
+): Promise<number | null> {
+  const thread = await requireThread(ctx, args.threadId);
+  if (thread.status !== "waiting") return null;
+
+  const waiting = await pendingActions(ctx, thread._id);
+  for (const item of waiting) {
+    if (item.state !== "pending") continue;
+    if (args.itemId && item._id !== args.itemId) continue;
+    const state = args.approve ? ("approved" as const) : ("declined" as const);
+    await ctx.db.patch("genieItems", item._id, { state });
+    item.state = state;
+  }
+  if (waiting.some((item) => item.state === "pending")) return null;
+
+  const identity = await ctx.auth.getUserIdentity();
+  if (!identity) throw new AuthError("Sign in to continue.");
+  const memory = await readMemory(ctx, thread._id);
+  await answerApprovals(ctx, waiting, memory.messages, "The user declined this.");
+  await writeMemory(ctx, thread._id, memory.row, memory.messages);
+  return await startRun(ctx, thread, { subject: identity.subject }, speak);
+}
 
 export const stop = mutation({
   args: { threadId: v.id("genieThreads") },
@@ -362,6 +411,7 @@ export const remove = mutation({
       .withIndex("by_thread", (q) => q.eq("threadId", thread._id))
       .collect();
     for (const item of items) await ctx.db.delete("genieItems", item._id);
+    await dropClipsBefore(ctx, thread._id, Infinity);
     const memory = await readMemory(ctx, thread._id);
     if (memory.row) await ctx.db.delete("genieMemory", memory.row._id);
     await ctx.db.delete("genieThreads", thread._id);
@@ -382,6 +432,7 @@ export const context = internalQuery({
       subject: thread.subject,
       autoApprove: thread.autoApprove,
       voice: thread.voice ?? false,
+      speak: thread.voiceRun === thread.run,
       messages: memory.row?.messages ?? "[]",
       workspace: {
         _id: workspace._id,
@@ -507,5 +558,72 @@ export const finish = internalMutation({
       updatedAt: Date.now(),
     });
     return null;
+  },
+});
+
+async function dropClipsBefore(ctx: MutationCtx, threadId: Id<"genieThreads">, before: number) {
+  const clips = await ctx.db
+    .query("genieClips")
+    .withIndex("by_run", (q) => q.eq("threadId", threadId).lt("run", before))
+    .collect();
+  for (const clip of clips) {
+    if (clip.audioKey) await r2.deleteObject(ctx, clip.audioKey).catch(() => undefined);
+    await ctx.db.delete("genieClips", clip._id);
+  }
+}
+
+export const dropClips = internalMutation({
+  args: { threadId: v.id("genieThreads"), before: v.number() },
+  handler: async (ctx, args) => {
+    await dropClipsBefore(ctx, args.threadId, args.before);
+    return null;
+  },
+});
+
+export const addClip = internalMutation({
+  args: {
+    threadId: v.id("genieThreads"),
+    run: v.number(),
+    index: v.number(),
+    text: v.string(),
+    audioKey: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const thread = await ctx.db.get("genieThreads", args.threadId);
+    if (!thread || thread.run !== args.run) {
+      if (args.audioKey) await r2.deleteObject(ctx, args.audioKey).catch(() => undefined);
+      return null;
+    }
+    await ctx.db.insert("genieClips", { ...args, createdAt: Date.now() });
+    return null;
+  },
+});
+
+export const voiceClips = query({
+  args: { threadId: v.id("genieThreads"), run: v.number() },
+  handler: async (ctx, args) => {
+    const thread = await ownThread(ctx, args.threadId);
+    if (!thread) return null;
+    const clips = await ctx.db
+      .query("genieClips")
+      .withIndex("by_run", (q) => q.eq("threadId", thread._id).eq("run", args.run))
+      .collect();
+    const last = await ctx.db
+      .query("genieItems")
+      .withIndex("by_thread", (q) => q.eq("threadId", thread._id))
+      .order("desc")
+      .first();
+    const busy = thread.run === args.run && thread.status === "working";
+    return {
+      run: thread.run,
+      status: thread.status,
+      error: thread.error ?? null,
+      step: busy && last?.kind === "action" ? last.text : null,
+      clips: clips.map((clip) => ({
+        index: clip.index,
+        text: clip.text,
+        url: clip.audioKey ? fileUrl(clip.audioKey) : null,
+      })),
+    };
   },
 });

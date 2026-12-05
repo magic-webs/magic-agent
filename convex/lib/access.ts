@@ -199,6 +199,7 @@ export const TABLE_AREAS: Partial<Record<TableNames, WorkspaceArea[]>> = {
   genieThreads: ["genie"],
   genieItems: ["genie"],
   genieMemory: ["genie"],
+  genieClips: ["genie"],
 
   marketingTemplates: ["marketing"],
   marketingEvents: ["marketing"],

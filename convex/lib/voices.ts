@@ -16,6 +16,24 @@ export const GENIE_PREVIEW_LINE = "Hi, I'm Genie. Ask me anything about your wor
 export type Voice = { id: string; name: string; gender: "female" | "male"; accent: string };
 
 export const VOICES: Voice[] = [
+  { id: "gHu9GtaHOXcSqFTK06ux", name: "Anjali", gender: "female", accent: "Indian, cheerful" },
+  { id: "OtEfb2LVzIE45wdYe54M", name: "Zara", gender: "female", accent: "Indian, soft" },
+  { id: "diwmCoikrXSjiTKbIHz9", name: "Devi", gender: "female", accent: "Indian, patient" },
+  { id: "mg9npuuaf8WJphS6E0Rt", name: "Aisha", gender: "female", accent: "Indian, affectionate" },
+  { id: "DpnM70iDHNHZ0Mguv6GJ", name: "Saavi", gender: "female", accent: "Indian, empathetic" },
+  { id: "1qEiC6qsybMkmnNdVMbK", name: "Monika", gender: "female", accent: "Indian, calm" },
+  { id: "broqrJkktxd1CclKTudW", name: "Anika", gender: "female", accent: "Indian, professional" },
+  { id: "mActWQg9kibLro6Z2ouY", name: "Riya", gender: "female", accent: "Indian, crisp" },
+  { id: "xoV6iGVuOGYHLWjXhVC7", name: "Muskaan", gender: "female", accent: "Indian, inviting" },
+  { id: "Y6nOpHQlW4lnf9GRRc8f", name: "Adarsh", gender: "male", accent: "Indian, friendly" },
+  { id: "zT03pEAEi0VHKciJODfn", name: "Raju", gender: "male", accent: "Indian, warm" },
+  { id: "7qBNUtXRGP0jPi0H4r8k", name: "Bunty", gender: "male", accent: "Indian, fun" },
+  { id: "FmBhnvP58BK0vz65OOj7", name: "Viraj", gender: "male", accent: "Indian, energetic" },
+  { id: "ypnkIsDASPgHZuanrF0q", name: "Rudra", gender: "male", accent: "Indian, calm" },
+  { id: "DQuoFsZ3oda1diTerwpq", name: "Aaditya", gender: "male", accent: "Indian, conversational" },
+  { id: "Qxb5zQvEo3DYQK2HNnXm", name: "Kunal", gender: "male", accent: "Indian, encouraging" },
+  { id: "XNJDyPyJ8r4J7de0WJwB", name: "Sudhir", gender: "male", accent: "Indian, expressive" },
+  { id: "zs7UfyHqCCmny7uTxCYi", name: "Ruhaan", gender: "male", accent: "Indian, confident" },
   { id: "21m00Tcm4TlvDq8ikWAM", name: "Rachel", gender: "female", accent: "American, calm" },
   { id: "FGY2WhTYpPnrIDTdsKH5", name: "Laura", gender: "female", accent: "American, upbeat" },
   { id: "Xb7hH8MSUJpSbSDYk0k2", name: "Alice", gender: "female", accent: "British, clear" },
@@ -29,8 +47,6 @@ export const VOICES: Voice[] = [
   { id: "iP95p4xoKVk53GoZ742B", name: "Chris", gender: "male", accent: "American, casual" },
   { id: "bIHbv24MWmeRgasZH58o", name: "Will", gender: "male", accent: "American, friendly" },
   { id: "TX3LPaxmHKxFdv7VOQHJ", name: "Liam", gender: "male", accent: "American, young" },
-  { id: "gHu9GtaHOXcSqFTK06ux", name: "Anjali", gender: "female", accent: "Indian, Hindi" },
-  { id: "Y6nOpHQlW4lnf9GRRc8f", name: "Adarsh", gender: "male", accent: "Indian, Hindi" },
 ];
 
 export function isVoiceId(id: string): boolean {

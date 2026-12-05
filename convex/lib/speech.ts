@@ -63,7 +63,8 @@ export async function hear(
 
 export async function toSpeech(
   text: string,
-  voiceId: string
+  voiceId: string,
+  speed?: number
 ): Promise<{ bytes: Uint8Array; mediaType: string }> {
   const spoken = spokenText(text);
   if (!spoken) throw new ConvexError("There is nothing to read out.");
@@ -71,6 +72,7 @@ export async function toSpeech(
     model: aiGateway().speech(VOICE_SPEECH_MODEL),
     text: spoken,
     voice: voiceId,
+    ...(speed !== undefined && speed !== 1 ? { speed } : {}),
     outputFormat: "mp3",
   }).catch((error: unknown) => {
     console.error("[voice] speech failed", error);

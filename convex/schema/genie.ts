@@ -22,7 +22,37 @@ export const genieAttachment = v.object({
   mime: v.string(),
 });
 
+export const genieSpeed = v.union(v.literal("slow"), v.literal("normal"), v.literal("fast"));
+export const genieTone = v.union(v.literal("friendly"), v.literal("professional"), v.literal("playful"));
+export const genieLength = v.union(v.literal("short"), v.literal("balanced"), v.literal("detailed"));
+export const genieLanguage = v.union(
+  v.literal("auto"),
+  v.literal("english"),
+  v.literal("hindi"),
+  v.literal("hinglish")
+);
+
 export const genieTables = {
+  genieSettings: defineTable({
+    owner: v.string(),
+    voiceId: v.optional(v.string()),
+    speed: v.optional(genieSpeed),
+    tone: v.optional(genieTone),
+    length: v.optional(genieLength),
+    language: v.optional(genieLanguage),
+    orb: v.optional(v.string()),
+    eyes: v.optional(v.string()),
+    bargeIn: v.optional(v.boolean()),
+    shake: v.optional(v.boolean()),
+    updatedAt: v.number(),
+  }).index("by_owner", ["owner"]),
+
+  genieVoicePreviews: defineTable({
+    voiceId: v.string(),
+    speed: genieSpeed,
+    audioKey: v.string(),
+  }).index("by_voice", ["voiceId", "speed"]),
+
   genieThreads: defineTable({
     workspaceId: v.id("workspaces"),
     owner: v.string(),

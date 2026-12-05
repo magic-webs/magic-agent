@@ -7,6 +7,12 @@ export const MAX_SPOKEN_CHARS = 1500;
 export const GENIE_VOICE_ID = "cgSgspJ2msm6clMCkdW9";
 export const GENIE_FREE_VOICE_SECONDS = 30 * 60;
 
+export type GenieSpeed = "slow" | "normal" | "fast";
+
+export const GENIE_SPEEDS: Record<GenieSpeed, number> = { slow: 0.85, normal: 1, fast: 1.15 };
+
+export const GENIE_PREVIEW_LINE = "Hi, I'm Genie. Ask me anything about your workspace, and I'll take care of it.";
+
 export type Voice = { id: string; name: string; gender: "female" | "male"; accent: string };
 
 export const VOICES: Voice[] = [

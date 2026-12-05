@@ -4,11 +4,49 @@ import { ConvexError, v } from "convex/values";
 import { action } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { hear, logHearing, toSpeech } from "./lib/speech";
+import { r2 } from "./lib/files";
 import type { Id } from "./_generated/dataModel";
-import { GENIE_VOICE_ID, MP3_BYTES_PER_SECOND, approvalLine, spokenText } from "./lib/voices";
+import {
+  GENIE_PREVIEW_LINE,
+  GENIE_SPEEDS,
+  GENIE_VOICE_ID,
+  MP3_BYTES_PER_SECOND,
+  approvalLine,
+  isVoiceId,
+  spokenText,
+} from "./lib/voices";
+import { genieSpeed } from "./schema/genie";
 const MAX_TURN_SECONDS = 60;
 const FIRST_PART_CHARS = 140;
 const PART_CHARS = 420;
+const NOISE_PHRASES = new Set([
+  "you",
+  "thank you",
+  "thanks",
+  "thank you very much",
+  "thank you for watching",
+  "thanks for watching",
+  "please subscribe",
+  "subscribe",
+  "bye",
+  "bye bye",
+  "uh",
+  "um",
+  "hmm",
+  "mm",
+  "ah",
+  "oh",
+]);
+
+function isNoise(text: string) {
+  const words = text
+    .replace(/\[[^\]]*\]|\([^)]*\)|[♪♫]/g, " ")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{M}\p{N}\s']/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return !words || NOISE_PHRASES.has(words);
+}
 
 export const transcribe = action({
   args: { workspaceId: v.id("workspaces"), audio: v.bytes(), seconds: v.number() },
@@ -61,7 +99,7 @@ export const ask = action({
       ctx.runMutation(internal.genieVoiceDb.spend, { workspaceId, seconds: spoken }),
       logHearing(ctx, { workspaceId }, spoken, audio.byteLength),
     ]);
-    if (!heard.text) {
+    if (isNoise(heard.text)) {
       await billed;
       return { text: "", threadId: threadId ?? null, run: null };
     }
@@ -114,5 +152,24 @@ export const speak = action({
     const { bytes } = speech;
     const audio = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
     return { audio, parts };
+  },
+});
+
+export const preview = action({
+  args: { voiceId: v.string(), speed: genieSpeed },
+  handler: async (ctx, args): Promise<{ url: string }> => {
+    if (!(await ctx.auth.getUserIdentity())) throw new ConvexError("Sign in to continue.");
+    if (!isVoiceId(args.voiceId)) throw new ConvexError("That voice is not available.");
+    const cached = await ctx.runQuery(internal.genieSettings.cachedPreview, args);
+    if (cached) return { url: cached };
+    const speech = await toSpeech(GENIE_PREVIEW_LINE, args.voiceId, GENIE_SPEEDS[args.speed]);
+    const audioKey = await r2.store(ctx, speech.bytes, {
+      key: `speech/previews/${args.voiceId}-${args.speed}-${crypto.randomUUID()}`,
+      type: speech.mediaType,
+    });
+    await ctx.runMutation(internal.genieSettings.keepPreview, { ...args, audioKey });
+    const url = await ctx.runQuery(internal.genieSettings.cachedPreview, args);
+    if (!url) throw new ConvexError("The voice sample is not available right now.");
+    return { url };
   },
 });

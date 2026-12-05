@@ -8,6 +8,7 @@ import { AuthError, getPrincipal, principalKey, requireArea, requireWorkspace } 
 import { fileUrl, r2, requireOwnKey } from "./lib/files";
 import { chargeGenieWish, refund } from "./lib/charge";
 import { genieBlock } from "./lib/wallet";
+import { settingsFor } from "./genieSettings";
 import { genieActionState, genieAttachment, genieStatus } from "./schema/genie";
 
 const THREAD_LIST = 50;
@@ -434,6 +435,7 @@ export const context = internalQuery({
       voice: thread.voice ?? false,
       speak: thread.voiceRun === thread.run,
       messages: memory.row?.messages ?? "[]",
+      settings: await settingsFor(ctx, thread.owner),
       workspace: {
         _id: workspace._id,
         slug: workspace.slug,

@@ -8,7 +8,7 @@ import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { newFileKey, r2 } from "./lib/files";
 import { toSpeech } from "./lib/speech";
-import { GENIE_VOICE_ID, MP3_BYTES_PER_SECOND, approvalLine, spokenText } from "./lib/voices";
+import { MP3_BYTES_PER_SECOND, approvalLine, spokenText } from "./lib/voices";
 import { aiGateway, gatewayOptions } from "./lib/gateway";
 import { DEFAULT_CHAT_MODEL } from "./lib/shared";
 import { parseSubject } from "./lib/auth";
@@ -101,10 +101,42 @@ function buildTools(slug: string): ToolSet {
   return tools;
 }
 
+type Personality = {
+  tone: "friendly" | "professional" | "playful";
+  length: "short" | "balanced" | "detailed";
+  language: "auto" | "english" | "hindi" | "hinglish";
+};
+
+const TONE_LINES: Record<Personality["tone"], string> = {
+  friendly: "- Warm and friendly, like a helpful colleague.",
+  professional: "- Professional and matter-of-fact. No jokes, no exclamation marks.",
+  playful: "- Playful and upbeat, with a light touch of humour, but never at the cost of being clear.",
+};
+
+const LENGTH_LINES: Record<Personality["length"], string> = {
+  short: "- Very short: one or two sentences unless the user asks for more. It is often read on a phone.",
+  balanced: "- Short. It is often read on a phone. Lead with the outcome, then the detail.",
+  detailed: "- Thorough: lead with the outcome, then explain the detail and the next steps. Still easy to read on a phone.",
+};
+
+const LANGUAGE_LINES: Record<Personality["language"], string> = {
+  auto: "- Reply in the language the user writes or speaks in.",
+  english: "- Always reply in English, whatever language the user uses.",
+  hindi: "- Always reply in Hindi, written in Devanagari script, whatever language the user uses.",
+  hinglish: "- Always reply in Hinglish: conversational Hindi mixed with English, written in Latin script.",
+};
+
+const VOICE_LENGTH: Record<Personality["length"], string> = {
+  short: "one or two short spoken sentences",
+  balanced: "one to three short spoken sentences",
+  detailed: "up to five short spoken sentences",
+};
+
 function instructionsFor(
   workspace: { slug: string; name: string; ownerName: string | null; timezone: string; currency: string },
   autoApprove: boolean,
-  voice: boolean
+  voice: boolean,
+  personality: Personality
 ) {
   const who = workspace.ownerName ?? workspace.name;
   return [
@@ -124,12 +156,14 @@ function instructionsFor(
     `- Money is in ${workspace.currency}; the workspace's timezone is ${workspace.timezone}.`,
     "",
     "How to reply:",
-    "- Short. It is often read on a phone. Lead with the outcome, then the detail.",
+    LENGTH_LINES[personality.length],
+    TONE_LINES[personality.tone],
+    LANGUAGE_LINES[personality.language],
     "- Plain Markdown: short lists and bold, no headings, no tables.",
     "- No preamble and no sign-off. Do not repeat what the approval cards already say.",
     ...(voice
       ? [
-          "- The user is talking to you by voice and hears your reply read aloud. Answer in one to three short spoken sentences, plain text only: no Markdown, lists, links or ids. Offer more detail only if they ask.",
+          `- The user is talking to you by voice and hears your reply read aloud. Answer in ${VOICE_LENGTH[personality.length]}, plain text only: no Markdown, lists, links or ids. Offer more detail only if they ask.`,
           "- Before you call a tool, say one short line of what you are doing, like 'Let me check your leads.', so the user is not left in silence. Then answer without repeating it.",
         ]
       : []),
@@ -137,6 +171,57 @@ function instructionsFor(
     "Platform notes:",
     FULL_INSTRUCTIONS,
   ].join("\n");
+}
+
+type Part = {
+  type: string;
+  toolCallId?: string;
+  toolName?: string;
+  approvalId?: string;
+  approved?: boolean;
+  reason?: string;
+};
+
+/**
+ * The SDK only resolves approval responses in the last message. One followed by
+ * a new user message leaves its tool call without a result, which the provider
+ * rejects on every later turn, so it is answered here as denied.
+ */
+function settleApprovals(messages: ModelMessage[]): ModelMessage[] {
+  const names = new Map<string, string>();
+  const requests = new Map<string, string>();
+  const answered = new Set<string>();
+  for (const message of messages) {
+    if (typeof message.content === "string") continue;
+    for (const part of message.content as Part[]) {
+      if (part.type === "tool-call" && part.toolCallId) names.set(part.toolCallId, part.toolName ?? "");
+      if (part.type === "tool-approval-request" && part.approvalId && part.toolCallId) {
+        requests.set(part.approvalId, part.toolCallId);
+      }
+      if (part.type === "tool-result" && part.toolCallId) answered.add(part.toolCallId);
+    }
+  }
+  return messages.map((message, index) => {
+    if (message.role !== "tool" || index === messages.length - 1) return message;
+    const content = (message.content as Part[]).flatMap((part) => {
+      const toolCallId = part.type === "tool-approval-response" ? requests.get(part.approvalId ?? "") : undefined;
+      if (!toolCallId || answered.has(toolCallId)) return [part];
+      answered.add(toolCallId);
+      const reason = part.approved
+        ? "The user moved on before this ran."
+        : (part.reason ?? "The user declined this.");
+      return [
+        part,
+        {
+          type: "tool-result",
+          toolCallId,
+          toolName: names.get(toolCallId) ?? "",
+          output: { type: "execution-denied", reason },
+        },
+      ];
+    });
+    return { ...message, content } as ModelMessage;
+  });
 }
 
 /** Image parts are stored as URL strings; the SDK reads a bare string as base64. */
@@ -250,7 +335,8 @@ function resultRows(messages: ModelMessage[]): ActionRow[] {
 function speaker(
   ctx: ActionCtx,
   where: { threadId: Id<"genieThreads">; run: number; workspaceId: Id<"workspaces"> },
-  seconds: number
+  seconds: number,
+  voice: { id: string; speed: number }
 ) {
   let buffer = "";
   let index = 0;
@@ -266,7 +352,7 @@ function speaker(
         let audioKey: string | undefined;
         if (left > 0) {
           try {
-            const speech = await toSpeech(text, GENIE_VOICE_ID);
+            const speech = await toSpeech(text, voice.id, voice.speed);
             audioKey = await r2.store(ctx, speech.bytes, {
               key: newFileKey("speech", where.workspaceId),
               type: speech.mediaType,
@@ -341,7 +427,7 @@ export const run = internalAction({
       });
     };
 
-    const history = JSON.parse(context.messages) as ModelMessage[];
+    const history = settleApprovals(JSON.parse(context.messages) as ModelMessage[]);
     const identity = {
       kind: "minted",
       convexUrl: process.env.CONVEX_CLOUD_URL,
@@ -358,7 +444,8 @@ export const run = internalAction({
       ? speaker(
           ctx,
           { threadId: args.threadId, run: args.run, workspaceId: context.workspace._id },
-          await ctx.runQuery(internal.genieVoiceDb.remaining, { workspaceId: context.workspace._id })
+          await ctx.runQuery(internal.genieVoiceDb.remaining, { workspaceId: context.workspace._id }),
+          { id: context.settings.voiceId, speed: context.settings.speedValue }
         )
       : null;
 
@@ -367,7 +454,7 @@ export const run = internalAction({
       const options = async () => ({
         model: aiGateway()(MODEL),
         providerOptions: await gatewayOptions(ctx, MODEL),
-        instructions: instructionsFor(context.workspace, autoApprove, context.voice),
+        instructions: instructionsFor(context.workspace, autoApprove, context.voice, context.settings),
         messages: hydrate(history),
         tools: buildTools(context.workspace.slug),
         toolApproval: ({ toolCall }: { toolCall: { toolName: string } }) => {

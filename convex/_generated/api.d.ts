@@ -38,6 +38,7 @@ import type * as formSubmissions from "../formSubmissions.js";
 import type * as functions from "../functions.js";
 import type * as genie from "../genie.js";
 import type * as genieRun from "../genieRun.js";
+import type * as genieSettings from "../genieSettings.js";
 import type * as genieVoice from "../genieVoice.js";
 import type * as genieVoiceDb from "../genieVoiceDb.js";
 import type * as handover from "../handover.js";
@@ -266,6 +267,7 @@ declare const fullApi: ApiFromModules<{
   functions: typeof functions;
   genie: typeof genie;
   genieRun: typeof genieRun;
+  genieSettings: typeof genieSettings;
   genieVoice: typeof genieVoice;
   genieVoiceDb: typeof genieVoiceDb;
   handover: typeof handover;

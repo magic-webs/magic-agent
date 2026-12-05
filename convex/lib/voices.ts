@@ -29,6 +29,8 @@ export const VOICES: Voice[] = [
   { id: "iP95p4xoKVk53GoZ742B", name: "Chris", gender: "male", accent: "American, casual" },
   { id: "bIHbv24MWmeRgasZH58o", name: "Will", gender: "male", accent: "American, friendly" },
   { id: "TX3LPaxmHKxFdv7VOQHJ", name: "Liam", gender: "male", accent: "American, young" },
+  { id: "gHu9GtaHOXcSqFTK06ux", name: "Anjali", gender: "female", accent: "Indian, Hindi" },
+  { id: "Y6nOpHQlW4lnf9GRRc8f", name: "Adarsh", gender: "male", accent: "Indian, Hindi" },
 ];
 
 export function isVoiceId(id: string): boolean {

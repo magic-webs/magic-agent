@@ -25,7 +25,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Badge } from "@/components/ui/badge";
 import { Spinner } from "@/components/ui/spinner";
 import {
   Dialog,
@@ -1133,6 +1132,14 @@ function AddHumanAgent({
 
 // ---------------------------------------------------------------------------
 
+function TabCount({ children }: { children: React.ReactNode }) {
+  return (
+    <span className="rounded-full bg-muted px-1.5 py-px text-[11px] font-medium text-muted-foreground tabular-nums">
+      {children}
+    </span>
+  );
+}
+
 const TABS = ["ai", "human", "performance"] as const;
 type TeamTab = (typeof TABS)[number];
 
@@ -1199,21 +1206,8 @@ export default function TeamPage() {
           </p>
         </div>
 
-        {/* The composition, where the tabs used to say it. A roster of eleven
-            that is ten bots and one person is a different business from one
-            that is the other way round, and that is worth knowing before the
-            cards are read. */}
         {loading ? null : (
           <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="secondary">
-              <HugeiconsIcon icon={RoboticIcon} strokeWidth={2} /> {bots.length} AI
-            </Badge>
-            <Badge variant="secondary">
-              <HugeiconsIcon icon={UserGroupIcon} strokeWidth={2} />{" "}
-              {seats
-                ? `${seats.used} of ${seats.capacity} human`
-                : `${people.length} human`}
-            </Badge>
             <HandoverRulesButton workspaceId={workspace._id} />
             {isOwner ? <RolesButton workspaceId={workspace._id} /> : null}
             <AddHumanAgent
@@ -1268,9 +1262,13 @@ export default function TeamPage() {
           <TabsList>
             <TabsTrigger value="ai">
               <HugeiconsIcon icon={RoboticIcon} strokeWidth={2} /> AI agents
+              <TabCount>{bots.length}</TabCount>
             </TabsTrigger>
             <TabsTrigger value="human">
               <HugeiconsIcon icon={UserGroupIcon} strokeWidth={2} /> Human agents
+              <TabCount>
+                {seats ? `${seats.used} of ${seats.capacity}` : people.length}
+              </TabCount>
             </TabsTrigger>
             <TabsTrigger value="performance">
               <HugeiconsIcon icon={Analytics01Icon} strokeWidth={2} /> Performance

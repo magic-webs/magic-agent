@@ -340,6 +340,28 @@ export const conversationsTables = {
     channels: v.optional(channelCounts),
   }).index("by_workspace_day", ["workspaceId", "day"]),
 
+  teamDailyStats: defineTable({
+    workspaceId: v.id("workspaces"),
+    day: v.string(),
+    memberId: v.optional(v.id("teamMembers")),
+    started: v.optional(v.number()),
+    teamReplied: v.optional(v.number()),
+    waiting: v.optional(v.number()),
+    aiSolved: v.optional(v.record(v.string(), v.number())),
+    escalated: v.optional(v.number()),
+    escalationUnassigned: v.optional(v.number()),
+    escalationAssigned: v.optional(v.number()),
+    escalationResolved: v.optional(v.number()),
+    escalationReturned: v.optional(v.number()),
+    assigned: v.optional(v.number()),
+    assignedClosed: v.optional(v.number()),
+    resolved: v.optional(v.number()),
+    responseMsTotal: v.optional(v.number()),
+    responseCount: v.optional(v.number()),
+  })
+    .index("by_workspace_and_day", ["workspaceId", "day"])
+    .index("by_workspace_and_day_and_memberId", ["workspaceId", "day", "memberId"]),
+
   conversationTotals: defineTable({
     workspaceId: v.id("workspaces"),
     conversations: v.number(),

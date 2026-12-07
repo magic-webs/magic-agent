@@ -130,6 +130,7 @@ import type * as lib_sms from "../lib/sms.js";
 import type * as lib_speech from "../lib/speech.js";
 import type * as lib_storage from "../lib/storage.js";
 import type * as lib_support from "../lib/support.js";
+import type * as lib_teamStats from "../lib/teamStats.js";
 import type * as lib_telegram from "../lib/telegram.js";
 import type * as lib_templateParts from "../lib/templateParts.js";
 import type * as lib_threadAudience from "../lib/threadAudience.js";
@@ -360,6 +361,7 @@ declare const fullApi: ApiFromModules<{
   "lib/speech": typeof lib_speech;
   "lib/storage": typeof lib_storage;
   "lib/support": typeof lib_support;
+  "lib/teamStats": typeof lib_teamStats;
   "lib/telegram": typeof lib_telegram;
   "lib/templateParts": typeof lib_templateParts;
   "lib/threadAudience": typeof lib_threadAudience;

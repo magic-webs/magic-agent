@@ -40,6 +40,7 @@ import { tally } from "./lib/audienceCounts";
 import { REPLY_PREVIEW_CHARS } from "./lib/agentStats";
 import { dayKey } from "./lib/dailyStats";
 import { applyStatDeltas, StatDeltas } from "./lib/conversationStats";
+import { applyTeamDeltas, TeamDeltas } from "./lib/teamStats";
 import { nextInvoiceNumber } from "./lib/invoices";
 import { addToUsageDaily } from "./lib/usageDaily";
 import {
@@ -1887,6 +1888,74 @@ export const deskStamps = internalMutation({
     }
     if (!page.isDone) {
       await ctx.scheduler.runAfter(0, internal.migrations.deskStamps, {
+        cursor: page.continueCursor,
+      });
+    }
+  },
+});
+
+export const teamStats = internalMutation({
+  args: { cursor: v.optional(v.union(v.string(), v.null())) },
+  handler: async (ctx, args) => {
+    const page = await ctx.db
+      .query("workspaces")
+      .paginate({ numItems: WORKSPACE_BATCH, cursor: args.cursor ?? null });
+    for (const workspace of page.page) {
+      await ctx.scheduler.runAfter(0, internal.migrations.teamStatsForWorkspace, {
+        workspaceId: workspace._id,
+        cursor: null,
+      });
+    }
+    if (!page.isDone) {
+      await ctx.scheduler.runAfter(0, internal.migrations.teamStats, {
+        cursor: page.continueCursor,
+      });
+    }
+    return { workspaces: page.page.length, done: page.isDone };
+  },
+});
+
+const TEAM_STATS_RESET_BATCH = 500;
+
+export const teamStatsForWorkspace = internalMutation({
+  args: {
+    workspaceId: v.id("workspaces"),
+    startedAt: v.optional(v.number()),
+    cursor: v.union(v.string(), v.null()),
+  },
+  handler: async (ctx, args) => {
+    const startedAt = args.startedAt ?? Date.now();
+    if (args.cursor === null) {
+      const stale = await ctx.db
+        .query("teamDailyStats")
+        .withIndex("by_workspace_and_day", (q) => q.eq("workspaceId", args.workspaceId))
+        .take(TEAM_STATS_RESET_BATCH);
+      for (const row of stale) await ctx.db.delete(row._id);
+      if (stale.length === TEAM_STATS_RESET_BATCH) {
+        await ctx.scheduler.runAfter(0, internal.migrations.teamStatsForWorkspace, {
+          workspaceId: args.workspaceId,
+          startedAt,
+          cursor: null,
+        });
+        return;
+      }
+    }
+
+    const page = await ctx.db
+      .query("conversations")
+      .withIndex("by_workspace", (q) =>
+        q.eq("workspaceId", args.workspaceId).lt("_creationTime", startedAt)
+      )
+      .paginate({ numItems: CONVERSATION_STATS_BATCH, cursor: args.cursor });
+
+    const deltas = new TeamDeltas();
+    for (const conversation of page.page) deltas.add(conversation, 1);
+    await applyTeamDeltas(ctx.db, args.workspaceId, deltas);
+
+    if (!page.isDone) {
+      await ctx.scheduler.runAfter(0, internal.migrations.teamStatsForWorkspace, {
+        workspaceId: args.workspaceId,
+        startedAt,
         cursor: page.continueCursor,
       });
     }

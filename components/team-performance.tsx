@@ -2,8 +2,12 @@
 
 import { useState } from "react";
 import { Cell, Pie, PieChart } from "recharts";
+import { useConvex } from "convex/react";
+import { useQuery } from "@tanstack/react-query";
 import { api } from "@/convex/_generated/api";
-import { useCachedQuery } from "@/lib/use-cached-query";
+import { Button } from "@/components/ui/button";
+import { HugeiconsIcon } from "@hugeicons/react";
+import { RefreshIcon } from "@hugeicons/core-free-icons";
 import { useWorkspace } from "@/components/workspace-provider";
 import { useHourBucket } from "@/components/use-now";
 import { SelectField } from "@/components/select-field";
@@ -133,10 +137,13 @@ export function TeamPerformance() {
   const workspace = useWorkspace();
   const now = useHourBucket();
   const [range, setRange] = useState("7");
-  const stats = useCachedQuery(api.teamPerformance.performance, {
-    workspaceId: workspace._id,
-    days: Number(range),
-    now,
+  const convex = useConvex();
+  const args = { workspaceId: workspace._id, days: Number(range), now };
+  const { data: stats, refetch, isFetching } = useQuery({
+    queryKey: ["teamPerformance", args],
+    queryFn: () => convex.query(api.teamPerformance.performance, args),
+    staleTime: 5 * 60_000,
+    throwOnError: true,
   });
 
   return (
@@ -145,15 +152,25 @@ export function TeamPerformance() {
         <p className="text-sm text-muted-foreground">
           How the conversations were solved, and how each human agent handled
           the ones handed to them.
-          {stats?.capped ? " Based on the most recent conversations." : ""}
         </p>
-        <SelectField
-          id="performance-range"
-          aria-label="Period"
-          value={range}
-          onValueChange={setRange}
-          options={RANGES}
-        />
+        <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            size="icon"
+            aria-label="Refresh"
+            disabled={isFetching}
+            onClick={() => void refetch()}
+          >
+            <HugeiconsIcon icon={RefreshIcon} strokeWidth={2} className={cn(isFetching && "animate-spin")} />
+          </Button>
+          <SelectField
+            id="performance-range"
+            aria-label="Period"
+            value={range}
+            onValueChange={setRange}
+            options={RANGES}
+          />
+        </div>
       </div>
 
       {stats === undefined ? (
@@ -163,7 +180,7 @@ export function TeamPerformance() {
       ) : (
         <>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <Stat label="Total conversations" value={stats.totals.conversations.toLocaleString()} />
+            <Stat label="Conversations started" value={stats.totals.conversations.toLocaleString()} />
             <Stat
               label="Solved by AI agents"
               value={stats.totals.solvedByAi.toLocaleString()}
@@ -175,9 +192,9 @@ export function TeamPerformance() {
               hint={`${percent(stats.totals.solvedByTeam, stats.totals.conversations)} of the total`}
             />
             <Stat
-              label="Escalated"
+              label="Escalated in this period"
               value={stats.escalations.total.toLocaleString()}
-              hint={`${stats.escalations.unassigned} still unassigned`}
+              hint={`${stats.unassignedNow.toLocaleString()} unassigned right now`}
             />
           </div>
 
@@ -197,7 +214,7 @@ export function TeamPerformance() {
                     <TableRow>
                       <TableHead>Agent</TableHead>
                       <TableHead className="text-right">Assigned</TableHead>
-                      <TableHead className="text-right">Open</TableHead>
+                      <TableHead className="text-right">Open now</TableHead>
                       <TableHead className="text-right">Resolved</TableHead>
                       <TableHead className="text-right">Avg first response</TableHead>
                       <TableHead className="text-right">Close rate</TableHead>
@@ -249,7 +266,7 @@ export function TeamPerformance() {
           <div className="grid gap-3 lg:grid-cols-2">
             <Donut
               title="Who solved it"
-              description="Every conversation with a message in this period."
+              description="Conversations started in this period."
               slices={[
                 { key: "ai", label: "AI agents", value: stats.totals.solvedByAi },
                 { key: "team", label: "Human team", value: stats.totals.solvedByTeam },

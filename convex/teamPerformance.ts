@@ -1,11 +1,10 @@
 import { v } from "convex/values";
 import { query } from "./_generated/server";
-import type { Doc, Id } from "./_generated/dataModel";
+import type { Id } from "./_generated/dataModel";
 import { requireArea } from "./lib/auth";
+import { dayKey } from "./lib/dailyStats";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const ACTIVE_CAP = 2500;
-const EVENT_CAP = 1000;
 
 export const performance = query({
   args: {
@@ -16,30 +15,15 @@ export const performance = query({
   handler: async (ctx, args) => {
     await requireArea(ctx, args.workspaceId, "team");
     const days = Math.max(1, Math.min(Math.floor(args.days), 90));
-    const start = args.now - days * DAY_MS;
+    const firstDay = dayKey(args.now - (days - 1) * DAY_MS);
 
-    const [active, closed, escalated, members, agents] = await Promise.all([
+    const [rows, members, agents, assignees] = await Promise.all([
       ctx.db
-        .query("conversations")
-        .withIndex("by_workspace_lastMessageAt", (q) =>
-          q.eq("workspaceId", args.workspaceId).gte("lastMessageAt", start)
+        .query("teamDailyStats")
+        .withIndex("by_workspace_and_day", (q) =>
+          q.eq("workspaceId", args.workspaceId).gte("day", firstDay)
         )
-        .order("desc")
-        .take(ACTIVE_CAP),
-      ctx.db
-        .query("conversations")
-        .withIndex("by_workspace_and_closedAt", (q) =>
-          q.eq("workspaceId", args.workspaceId).gte("closedAt", start)
-        )
-        .order("desc")
-        .take(EVENT_CAP),
-      ctx.db
-        .query("conversations")
-        .withIndex("by_workspace_and_escalatedAt", (q) =>
-          q.eq("workspaceId", args.workspaceId).gte("escalatedAt", start)
-        )
-        .order("desc")
-        .take(EVENT_CAP),
+        .collect(),
       ctx.db
         .query("teamMembers")
         .withIndex("by_workspace", (q) => q.eq("workspaceId", args.workspaceId))
@@ -48,37 +32,58 @@ export const performance = query({
         .query("agents")
         .withIndex("by_workspace", (q) => q.eq("workspaceId", args.workspaceId))
         .collect(),
+      ctx.db
+        .query("inboxAssigneeCounts")
+        .withIndex("by_workspace_member", (q) => q.eq("workspaceId", args.workspaceId))
+        .collect(),
     ]);
 
-    const rows = new Map<Id<"conversations">, Doc<"conversations">>();
-    for (const row of [...active, ...closed, ...escalated]) {
-      if (!row.marketingOnly) rows.set(row._id, row);
-    }
-    const all = [...rows.values()];
-    const inWindow = (at: number | undefined) => at !== undefined && at >= start;
+    const workspace = {
+      started: 0,
+      teamReplied: 0,
+      waiting: 0,
+      escalated: 0,
+      escalationUnassigned: 0,
+      escalationAssigned: 0,
+      escalationResolved: 0,
+      escalationReturned: 0,
+    };
+    const aiSolved = new Map<string, number>();
+    const byMember = new Map<
+      Id<"teamMembers">,
+      { assigned: number; assignedClosed: number; resolved: number; responseMsTotal: number; responseCount: number }
+    >();
 
-    const talked = all.filter((row) => row.lastMessageAt >= start);
-    const byTeam = talked.filter((row) => (row.repliedMemberIds?.length ?? 0) > 0);
-    const waiting = talked.filter(
-      (row) => row.status === "escalated" && (row.repliedMemberIds?.length ?? 0) === 0
-    );
-    const byAi = talked.filter(
-      (row) => (row.repliedMemberIds?.length ?? 0) === 0 && row.status !== "escalated"
-    );
-
-    const aiCounts = new Map<Id<"agents">, number>();
-    for (const row of byAi) {
-      const agentId = row.activeAgentId ?? row.agentId;
-      aiCounts.set(agentId, (aiCounts.get(agentId) ?? 0) + 1);
+    for (const row of rows) {
+      if (row.memberId) {
+        const member = byMember.get(row.memberId) ?? {
+          assigned: 0,
+          assignedClosed: 0,
+          resolved: 0,
+          responseMsTotal: 0,
+          responseCount: 0,
+        };
+        member.assigned += row.assigned ?? 0;
+        member.assignedClosed += row.assignedClosed ?? 0;
+        member.resolved += row.resolved ?? 0;
+        member.responseMsTotal += row.responseMsTotal ?? 0;
+        member.responseCount += row.responseCount ?? 0;
+        byMember.set(row.memberId, member);
+        continue;
+      }
+      for (const key of Object.keys(workspace) as (keyof typeof workspace)[]) {
+        workspace[key] += row[key] ?? 0;
+      }
+      for (const [agentId, count] of Object.entries(row.aiSolved ?? {})) {
+        aiSolved.set(agentId, (aiSolved.get(agentId) ?? 0) + count);
+      }
     }
-    const aiAgents = agents
-      .map((agent) => ({
-        agentId: agent._id,
-        name: agent.botName,
-        solved: aiCounts.get(agent._id) ?? 0,
-      }))
-      .filter((agent) => agent.solved > 0)
-      .sort((a, b) => b.solved - a.solved);
+
+    const openNow = new Map(
+      assignees.map((row) => [row.memberId ?? null, row.open + row.escalated])
+    );
+    const unassignedNow =
+      assignees.find((row) => row.memberId === undefined)?.escalated ?? 0;
 
     const humans = [...members]
       .sort(
@@ -87,69 +92,57 @@ export const performance = query({
           a.createdAt - b.createdAt
       )
       .map((member) => {
-        const assigned = all.filter(
-          (row) => row.assignedMemberId === member._id && inWindow(row.assignedAt)
-        );
-        const resolved = all.filter(
-          (row) =>
-            row.status === "closed" &&
-            row.closedByMemberId === member._id &&
-            inWindow(row.closedAt)
-        ).length;
-        const responses = assigned
-          .filter(
-            (row) =>
-              row.firstTeamReplyAt !== undefined &&
-              row.assignedAt !== undefined &&
-              row.firstTeamReplyAt >= row.assignedAt
-          )
-          .map((row) => row.firstTeamReplyAt! - row.assignedAt!);
-        const closedOfAssigned = assigned.filter((row) => row.status === "closed").length;
+        const stats = byMember.get(member._id);
+        const assigned = stats?.assigned ?? 0;
         return {
           memberId: member._id,
           name: member.name,
           isOwner: Boolean(member.isOwner),
           status: member.status,
-          assigned: assigned.length,
-          open: assigned.length - closedOfAssigned,
-          resolved,
-          avgFirstResponseMs: responses.length
-            ? Math.round(responses.reduce((sum, ms) => sum + ms, 0) / responses.length)
+          assigned,
+          open: openNow.get(member._id) ?? 0,
+          resolved: stats?.resolved ?? 0,
+          avgFirstResponseMs: stats?.responseCount
+            ? Math.round(stats.responseMsTotal / stats.responseCount)
             : null,
-          closeRate: assigned.length
-            ? Math.round((closedOfAssigned / assigned.length) * 100)
+          closeRate: assigned
+            ? Math.round(((stats?.assignedClosed ?? 0) / assigned) * 100)
             : null,
         };
       });
 
-    const escalations = all.filter((row) => inWindow(row.escalatedAt));
-    const escalationBreakdown = {
-      total: escalations.length,
-      unassigned: escalations.filter(
-        (row) => row.status === "escalated" && !row.assignedMemberId
-      ).length,
-      assigned: escalations.filter(
-        (row) => row.status === "escalated" && row.assignedMemberId
-      ).length,
-      resolved: escalations.filter((row) => row.status === "closed").length,
-      returnedToAi: escalations.filter((row) => row.status === "open").length,
-    };
+    const aiAgents = agents
+      .map((agent) => ({
+        agentId: agent._id,
+        name: agent.botName,
+        solved: aiSolved.get(agent._id) ?? 0,
+      }))
+      .filter((agent) => agent.solved > 0)
+      .sort((a, b) => b.solved - a.solved);
+
+    const solvedByAi = Math.max(
+      0,
+      workspace.started - workspace.teamReplied - workspace.waiting
+    );
 
     return {
       windowDays: days,
-      capped:
-        active.length === ACTIVE_CAP ||
-        closed.length === EVENT_CAP ||
-        escalated.length === EVENT_CAP,
       totals: {
-        conversations: talked.length,
-        solvedByAi: byAi.length,
-        solvedByTeam: byTeam.length,
-        waiting: waiting.length,
+        conversations: workspace.started,
+        solvedByAi,
+        solvedByTeam: workspace.teamReplied,
+        waiting: workspace.waiting,
       },
       aiAgents,
       humans,
-      escalations: escalationBreakdown,
+      unassignedNow,
+      escalations: {
+        total: workspace.escalated,
+        unassigned: workspace.escalationUnassigned,
+        assigned: workspace.escalationAssigned,
+        resolved: workspace.escalationResolved,
+        returnedToAi: workspace.escalationReturned,
+      },
     };
   },
 });

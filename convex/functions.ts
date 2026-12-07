@@ -17,6 +17,7 @@ import { bumpLeadCount } from "./lib/leadStageCounts";
 import { contactChanged, isMirrored, newSyncState, SYNC_BATCH, type SyncState } from "./lib/marketingSync";
 import { rollUpBillingEvent } from "./lib/billingDaily";
 import { trackConversation } from "./lib/conversationStats";
+import { trackTeamStats } from "./lib/teamStats";
 import { awaitingAt } from "./lib/inbox";
 
 type WrappedCtx = ActivityCtx & { sync: SyncState };
@@ -73,6 +74,10 @@ triggers.register("conversations", async (ctx, change) => {
 
 triggers.register("conversations", async (ctx, change) => {
   await trackConversation(ctx.innerDb, change.oldDoc, change.newDoc);
+});
+
+triggers.register("conversations", async (ctx, change) => {
+  await trackTeamStats(ctx.innerDb, change.oldDoc, change.newDoc);
 });
 
 triggers.register("contacts", async (ctx, change) => {

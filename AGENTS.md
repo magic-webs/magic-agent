@@ -81,3 +81,19 @@ about it:
   `convex/lib/helpGuide.ts` with the change. Never edit that file by hand.
 - Removed or renamed things are removed or renamed in the docs too; a stale
   answer is worse than none.
+
+# Database I/O
+
+Convex bills database I/O, so every query, mutation and trigger is written to
+read and write as little as it can. When a cheaper design exists, use it.
+
+- Keep counters up to date as data changes (a trigger, like `dailyStats` or
+  `teamDailyStats`) instead of scanning a table to count it.
+- A trigger works out its change first and touches the database only when a
+  counted field actually changed. Most conversation patches are new messages
+  and must cost nothing extra.
+- Read through a tight index range, with `take` on anything that grows. Never
+  `collect` a table that grows with traffic.
+- A live subscription re-runs its whole read every time any document it read
+  changes. For reports and stats over a period, fetch once with
+  `useConvex().query` and a refresh, not `useCachedQuery`.

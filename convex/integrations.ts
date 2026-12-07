@@ -131,36 +131,6 @@ export const setSendConfirmations = mutation({
   },
 });
 
-export const refreshCatalogueTools = internalMutation({
-  args: {},
-  handler: async (ctx) => {
-    let updated = 0;
-    const connections = await ctx.db.query("integrationConnections").collect();
-    for (const connection of connections) {
-      const spec = findIntegration(connection.integration);
-      if (!spec) continue;
-      for (const tool of spec.tools) {
-        const row = await ctx.db
-          .query("tools")
-          .withIndex("by_workspace_name", (q) =>
-            q.eq("workspaceId", connection.workspaceId).eq("name", tool.name)
-          )
-          .unique();
-        if (row?.integration === spec.id) {
-          await ctx.db.patch(row._id, {
-            description: tool.description,
-            whenToUse: tool.whenToUse,
-            parameters: tool.parameters,
-            updatedAt: Date.now(),
-          });
-          updated++;
-        }
-      }
-    }
-    return { updated };
-  },
-});
-
 /** Whether this deployment can do OAuth at all, so the UI can say so. */
 export const configured = query({
   args: {},

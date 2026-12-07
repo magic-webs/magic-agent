@@ -270,11 +270,7 @@ Orders are not a builtin: every workspace has an **Orders record book**
 `file_order` and looks them up with `find_order`, and the team edits the
 book's fields and stages like any other. An order filed there fires
 `record_filed` with the book in the payload. `orders:listByWorkspace` still
-answers in the old order shape for the mobile app and MCP. Workspaces from
-before the move are brought over once with
-`npx convex run migrations:ordersToRecords`, which copies their orders into the
-book, moves agents off `create_order` / `lookup_orders`, and turns "New order"
-alerts into "Record filed" alerts on the book. Every call is wrapped so a thrown error becomes a
+answers in the old order shape for the mobile app and MCP. Every call is wrapped so a thrown error becomes a
 value the model can reason about rather than a dead turn, and every call is
 recorded on the conversation — visible in the playground and the transcript view.
 
@@ -299,9 +295,6 @@ book itself:
   `record_filed`, `record_updated` and `record_stage_changed`, with an optional
   secret, custom headers, a test send and a delivery log.
 - **Export.** Paged CSV export from the dashboard, filterable by stage.
-
-Books created before serial numbers existed need
-`npx convex run migrations:recordSerials` once.
 
 ### Leads and the follow-up desk
 

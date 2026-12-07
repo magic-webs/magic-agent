@@ -1,14 +1,7 @@
 import { v } from "convex/values";
-import {
-  action,
-  internalAction,
-  query,
-} from "./_generated/server";
+import { internalAction } from "./_generated/server";
 import { internalMutation } from "./functions";
 import { internal } from "./_generated/api";
-import {
-  requireWorkspace,
-} from "./lib/auth";
 import { postWebhook } from "./lib/webhookDelivery";
 import { isNotificationEvent } from "./lib/notifications";
 
@@ -46,18 +39,6 @@ export const logEvent = internalMutation({
       webhookId: args.webhookId,
       createdAt: Date.now(),
     });
-  },
-});
-
-export const listByWorkspace = query({
-  args: { workspaceId: v.id("workspaces"), limit: v.optional(v.number()) },
-  handler: async (ctx, args) => {
-    await requireWorkspace(ctx, args.workspaceId);
-    return await ctx.db
-      .query("webhookEvents")
-      .withIndex("by_workspace", (q) => q.eq("workspaceId", args.workspaceId))
-      .order("desc")
-      .take(args.limit ?? 50);
   },
 });
 
@@ -169,30 +150,5 @@ export const deliver = internalAction({
       responseStatus: result.responseStatus,
       error: result.error,
     };
-  },
-});
-
-// "Send test event" button in the dashboard.
-export const sendTest = action({
-  args: { workspaceId: v.id("workspaces") },
-  handler: async (
-    ctx,
-    args
-  ): Promise<{
-    success: boolean;
-    responseStatus?: number;
-    error?: string;
-    reason?: string;
-  }> => {
-    await ctx.runQuery(internal.authDb.assertWorkspace, {
-      workspaceId: args.workspaceId,
-    });
-    return await ctx.runAction(internal.webhooks.deliver, {
-      workspaceId: args.workspaceId,
-      event: "test",
-      data: {
-        message: "This is a test event from your Magic Agent workspace.",
-      },
-    });
   },
 });

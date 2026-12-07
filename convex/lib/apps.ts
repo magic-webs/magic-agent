@@ -145,9 +145,6 @@ export const APPS: AppSpec[] = [
 export const findApp = (id: string): AppSpec | undefined =>
   APPS.find((app) => app.id === id);
 
-export const appForToolName = (name: string): AppSpec | undefined =>
-  APPS.find((app) => app.toolName === name);
-
 /** Every tool name an app can put on an agent, for validating a per-agent list. */
 export const APP_TOOL_NAMES: string[] = APPS.map((app) => app.toolName);
 

@@ -300,15 +300,6 @@ export const INTEGRATION_IDS: string[] = INTEGRATIONS.map(
 export const isCatalogueIntegration = (id: string | undefined): boolean =>
   Boolean(id && INTEGRATION_IDS.includes(id));
 
-/** The integration a tool name belongs to, for grouping the per-agent switches. */
-export function integrationForToolName(
-  name: string
-): IntegrationSpec | undefined {
-  return INTEGRATIONS.find((integration) =>
-    integration.tools.some((tool) => tool.name === name)
-  );
-}
-
 /**
  * Where a tool sends its call.
  *

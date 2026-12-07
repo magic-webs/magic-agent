@@ -184,7 +184,6 @@ export async function claimReference(
   return { reference, serialNumber };
 }
 
-/** Undefined until `migrations:recordSerials` has numbered the book's older records. */
 export async function claimSerial(
   ctx: MutationCtx,
   bookId: Id<"recordBooks">
@@ -465,11 +464,6 @@ async function moveStage(ctx: MutationCtx, bookId: Id<"recordBooks">, from: stri
   return rows.length;
 }
 
-export const renameRecordStage = internalMutation({
-  args: { bookId: v.id("recordBooks"), from: v.string(), to: v.string() },
-  handler: async (ctx, args) => ({ moved: await moveStage(ctx, args.bookId, args.from, args.to) }),
-});
-
 export const removeBook = mutation({
   args: { bookId: v.id("recordBooks") },
   handler: async (ctx, args) => {
@@ -679,26 +673,6 @@ export const exportPage = query({
   },
 });
 
-export const getRecord = query({
-  args: { recordId: v.id("records") },
-  handler: async (ctx, args) => {
-    const record = await requireRecord(ctx, args.recordId);
-    const book = await ctx.db.get("recordBooks", record.bookId);
-    const agent = record.agentId
-      ? await ctx.db.get("agents", record.agentId)
-      : null;
-    const contact = record.contactId
-      ? await ctx.db.get("contacts", record.contactId)
-      : null;
-    return {
-      record,
-      book,
-      filedBy: agent?.botName ?? null,
-      contactName: contact?.name ?? null,
-    };
-  },
-});
-
 /** Typed in by the team rather than collected — "someone rang the office". */
 export const createRecord = mutation({
   args: {
@@ -856,21 +830,6 @@ export const updateRecord = mutation({
       byAgent: false,
     });
 
-    return { success: true };
-  },
-});
-
-export const removeRecord = mutation({
-  args: { recordId: v.id("records") },
-  handler: async (ctx, args) => {
-    const record = await requireRecord(ctx, args.recordId);
-    await ctx.db.delete(args.recordId);
-    const book = await ctx.db.get("recordBooks", record.bookId);
-    if (book?.recordCount !== undefined) {
-      await ctx.db.patch(book._id, {
-        recordCount: Math.max(0, book.recordCount - 1),
-      });
-    }
     return { success: true };
   },
 });

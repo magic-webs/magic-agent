@@ -8,7 +8,6 @@
 
 import { v } from "convex/values";
 import { internalAction } from "./_generated/server";
-import { internalMutation } from "./functions";
 import { internal } from "./_generated/api";
 
 const MAX_ATTEMPTS = 12;
@@ -164,21 +163,5 @@ export const forward = internalAction({
       attempt: args.attempt + 1,
     });
     return null;
-  },
-});
-
-export const setMirror = internalMutation({
-  args: { workspaceId: v.id("workspaces"), on: v.boolean() },
-  handler: async (ctx, args) => {
-    await ctx.db.patch("workspaces", args.workspaceId, { marketingMirror: args.on || undefined });
-    return { workspaceId: args.workspaceId, mirror: args.on };
-  },
-});
-
-export const setOnVm = internalMutation({
-  args: { workspaceId: v.id("workspaces"), on: v.boolean() },
-  handler: async (ctx, args) => {
-    await ctx.db.patch("workspaces", args.workspaceId, { marketingOnVm: args.on || undefined });
-    return { workspaceId: args.workspaceId, marketingOnVm: args.on };
   },
 });

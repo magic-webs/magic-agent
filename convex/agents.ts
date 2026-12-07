@@ -5,7 +5,7 @@ import {
   type QueryCtx,
   type MutationCtx,
 } from "./_generated/server";
-import { mutation, internalMutation } from "./functions";
+import { mutation } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
 import { toneConfig } from "./schema";
 import {
@@ -33,11 +33,7 @@ import { ensureOrdersBook } from "./lib/ordersBook";
 import { compileSystemPrompt, type TeammateShape } from "./lib/prompt";
 import { enabledToolNames } from "./lib/records";
 import { MARKETING_DEFAULTS } from "./lib/marketing";
-import {
-  AGENT_TEMPLATES,
-  fillTemplate,
-  findTemplate,
-} from "./lib/agentTemplates";
+import { fillTemplate, findTemplate } from "./lib/agentTemplates";
 import {
   getPrincipal,
   hasScope,
@@ -429,11 +425,6 @@ export const ensureDefaultFollowUpDesk = mutation({
   },
 });
 
-export const ensureFollowUpDeskInternal = internalMutation({
-  args: { workspaceId: v.id("workspaces") },
-  handler: async (ctx, args) => await ensureFollowUpDesk(ctx, args.workspaceId),
-});
-
 export const ensureDefaultRouter = mutation({
   args: {
     workspaceId: v.id("workspaces"),
@@ -461,11 +452,6 @@ export const ensureDefaultRouter = mutation({
 
     return { ...result, repointed };
   },
-});
-
-export const ensureDefaultRouterInternal = internalMutation({
-  args: { workspaceId: v.id("workspaces") },
-  handler: async (ctx, args) => await ensureRouter(ctx, args.workspaceId),
 });
 
 // ---------------------------------------------------------------------------
@@ -588,16 +574,6 @@ export const create = mutation({
     if (!workspace) throw new ConvexError("Workspace not found");
     return await insertSpecialist(ctx, workspace, args);
   },
-});
-
-/**
- * The pre-drafted specialists, for the new-agent pickers on web and mobile.
- * Static, and not personalised: `{company}` and `{name}` stay as written
- * until `createFromTemplate` fills them in.
- */
-export const templates = query({
-  args: {},
-  handler: async () => AGENT_TEMPLATES,
 });
 
 /**

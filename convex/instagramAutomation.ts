@@ -525,37 +525,6 @@ export const setChannelPicture = internalMutation({
   },
 });
 
-export const cacheAllChannelPictures = internalMutation({
-  args: {},
-  handler: async (ctx) => {
-    const channels = await ctx.db.query("channels").take(2000);
-    const social = channels.filter((channel) => isSocial(channel) && !channel.pictureKey);
-    for (const [index, channel] of social.entries()) {
-      await ctx.scheduler.runAfter(index * 500, internal.instagramAutomation.cacheChannelPicture, {
-        channelId: channel._id,
-      });
-    }
-    return { scheduled: social.length };
-  },
-});
-
-export const cacheAllThumbnails = internalMutation({
-  args: {},
-  handler: async (ctx) => {
-    const rules = await ctx.db.query("instagramRules").take(1000);
-    let scheduled = 0;
-    for (const rule of rules) {
-      if (rule.posts.some((post) => !post.thumbnailKey)) {
-        await ctx.scheduler.runAfter(scheduled * 500, internal.instagramAutomation.cacheThumbnails, {
-          ruleId: rule._id,
-        });
-        scheduled++;
-      }
-    }
-    return { scheduled };
-  },
-});
-
 async function requireRule(ctx: QueryCtx, ruleId: Id<"instagramRules">) {
   const rule = await ctx.db.get("instagramRules", ruleId);
   if (!rule) throw new ConvexError("That rule no longer exists.");

@@ -2,20 +2,13 @@ import { refuseOnVm } from "./lib/marketingSync";
 import { ConvexError, v } from "convex/values";
 import { paginationOptsValidator } from "convex/server";
 import { stream } from "convex-helpers/server/stream";
-import {
-  internalAction,
-  internalQuery,
-  query,
-  type MutationCtx,
-  type QueryCtx,
-} from "./_generated/server";
+import { query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { internalMutation, mutation } from "./functions";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { requireArea, requireWorkspace } from "./lib/auth";
 import { deleteMessage } from "./lib/delivery";
-import { appendNote, fieldsFromNotes, mergeFields } from "./lib/contactClean";
-import { refreshContactSearch } from "./lib/inbox";
+import { fieldsFromNotes } from "./lib/contactClean";
 import {
   categoryOf,
   isBuiltIn,
@@ -453,27 +446,6 @@ export async function deleteContactIfUnused(ctx: MutationCtx, contactId: Id<"con
   return true;
 }
 
-export const purgeUnusedContacts = internalMutation({
-  args: { workspaceId: v.id("workspaces"), cursor: v.optional(v.union(v.string(), v.null())) },
-  handler: async (ctx, args): Promise<{ deleted: number; kept: number }> => {
-    const page = await ctx.db
-      .query("contacts")
-      .withIndex("by_workspace", (q) => q.eq("workspaceId", args.workspaceId))
-      .paginate({ numItems: CONTACT_PURGE_BATCH, cursor: args.cursor ?? null });
-    let deleted = 0;
-    for (const contact of page.page) {
-      if (await deleteContactIfUnused(ctx, contact._id)) deleted += 1;
-    }
-    if (!page.isDone) {
-      await ctx.scheduler.runAfter(0, internal.audience.purgeUnusedContacts, {
-        workspaceId: args.workspaceId,
-        cursor: page.continueCursor,
-      });
-    }
-    return { deleted, kept: page.page.length - deleted };
-  },
-});
-
 const PURGE_BATCH = 400;
 const CONTACT_PURGE_BATCH = 40;
 
@@ -506,104 +478,6 @@ export const purgeMembers = internalMutation({
   },
 });
 
-// Lists deleted before "Delete list and contacts" existed: their memberships are gone, so the
-// import that filled the list says who was in it.
-async function deletedListImport(ctx: QueryCtx, importId: Id<"audienceImports">) {
-  const importDoc = await ctx.db.get("audienceImports", importId);
-  if (!importDoc?.audienceId || importDoc.mode === "recheck") throw new ConvexError("Not an import that made a list");
-  if (await ctx.db.get("audiences", importDoc.audienceId)) {
-    throw new ConvexError("That list still exists. Delete it with its contacts from the Audience page.");
-  }
-  return { ...importDoc, audienceId: importDoc.audienceId };
-}
-
-async function importedContact(ctx: QueryCtx, workspaceId: Id<"workspaces">, row: Doc<"audienceImportRows">) {
-  if (row.status !== "saved" || !row.phone || row.existingContactId) return null;
-  const phone = row.phone;
-  return await ctx.db
-    .query("contacts")
-    .withIndex("by_workspace_external", (q) => q.eq("workspaceId", workspaceId).eq("externalId", phone))
-    .unique();
-}
-
-export const deletedListPage = internalQuery({
-  args: { importId: v.id("audienceImports"), cursor: v.union(v.string(), v.null()) },
-  handler: async (ctx, args) => {
-    const importDoc = await deletedListImport(ctx, args.importId);
-    const keepers = await keepersIn(ctx, importDoc.workspaceId);
-    const page = await ctx.db
-      .query("audienceImportRows")
-      .withIndex("by_importId_and_line", (q) => q.eq("importId", args.importId))
-      .paginate({ numItems: 100, cursor: args.cursor });
-    let deletable = 0;
-    let gone = 0;
-    const kept: Record<string, number> = {};
-    for (const row of page.page) {
-      const contact = await importedContact(ctx, importDoc.workspaceId, row);
-      if (!contact) {
-        if (row.status === "saved" && !row.existingContactId) gone++;
-        continue;
-      }
-      const reason = await keepReason(ctx, contact, importDoc.audienceId, keepers);
-      if (reason) kept[reason] = (kept[reason] ?? 0) + 1;
-      else deletable++;
-    }
-    return { deletable, gone, kept, isDone: page.isDone, continueCursor: page.continueCursor };
-  },
-});
-
-export const previewDeletedList = internalAction({
-  args: { importId: v.id("audienceImports") },
-  handler: async (ctx, args) => {
-    let cursor: string | null = null;
-    const total = { deletable: 0, gone: 0, kept: {} as Record<string, number> };
-    for (;;) {
-      const page: { deletable: number; gone: number; kept: Record<string, number>; isDone: boolean; continueCursor: string } =
-        await ctx.runQuery(internal.audience.deletedListPage, { importId: args.importId, cursor });
-      total.deletable += page.deletable;
-      total.gone += page.gone;
-      for (const [reason, count] of Object.entries(page.kept)) total.kept[reason] = (total.kept[reason] ?? 0) + count;
-      if (page.isDone) return total;
-      cursor = page.continueCursor;
-    }
-  },
-});
-
-export const purgeDeletedList = internalMutation({
-  args: { importId: v.id("audienceImports"), cursor: v.optional(v.union(v.string(), v.null())) },
-  handler: async (ctx, args) => {
-    const importDoc = await deletedListImport(ctx, args.importId);
-    const keepers = await keepersIn(ctx, importDoc.workspaceId);
-    const page = await ctx.db
-      .query("audienceImportRows")
-      .withIndex("by_importId_and_line", (q) => q.eq("importId", args.importId))
-      .paginate({ numItems: 25, cursor: args.cursor ?? null });
-    for (const row of page.page) {
-      const contact = await importedContact(ctx, importDoc.workspaceId, row);
-      if (contact && (await keepReason(ctx, contact, importDoc.audienceId, keepers)) === null) {
-        await deleteContact(ctx, contact._id, keepers);
-      }
-    }
-    if (!page.isDone) {
-      await ctx.scheduler.runAfter(0, internal.audience.purgeDeletedList, {
-        importId: args.importId,
-        cursor: page.continueCursor,
-      });
-    }
-  },
-});
-
-// Imports saved before notes and own columns reached the contact kept them only on their rows,
-// as "Header: value; Header: value". These read them back onto the contacts, never over a value
-// a contact already has.
-async function backfillImports(ctx: QueryCtx, workspaceId: Id<"workspaces">) {
-  const imports = await ctx.db
-    .query("audienceImports")
-    .withIndex("by_workspace", (q) => q.eq("workspaceId", workspaceId))
-    .take(500);
-  return imports.filter((row) => row.status === "saved" && row.mode !== "recheck");
-}
-
 /** The contact a saved import row went to, if it is still there. */
 async function savedContact(ctx: QueryCtx, workspaceId: Id<"workspaces">, row: Doc<"audienceImportRows">) {
   const phone = row.phone;
@@ -617,97 +491,6 @@ async function savedContact(ctx: QueryCtx, workspaceId: Id<"workspaces">, row: D
       : null;
   return contact && contact.workspaceId === workspaceId ? contact : null;
 }
-
-async function backfillFor(ctx: QueryCtx, workspaceId: Id<"workspaces">, row: Doc<"audienceImportRows">) {
-  if (row.status !== "saved" || !row.notes || row.fields?.length) return null;
-  const contact = await savedContact(ctx, workspaceId, row);
-  if (!contact) return null;
-  const parsed = fieldsFromNotes(row.notes);
-  const attributes = mergeFields(contact.attributes, parsed.fields, false);
-  const remark = appendNote(contact.remark, parsed.rest.join("; "));
-  const fields = attributes.length - contact.attributes.length;
-  if (fields <= 0 && remark === contact.remark) return null;
-  return { contact, attributes, remark, fields: Math.max(0, fields), noted: remark !== contact.remark };
-}
-
-export const backfillList = internalQuery({
-  args: { workspaceId: v.id("workspaces") },
-  handler: async (ctx, args) =>
-    (await backfillImports(ctx, args.workspaceId)).map((row) => ({ importId: row._id, name: row.name })),
-});
-
-export const backfillPage = internalQuery({
-  args: { importId: v.id("audienceImports"), cursor: v.union(v.string(), v.null()) },
-  handler: async (ctx, args) => {
-    const importDoc = await ctx.db.get("audienceImports", args.importId);
-    if (!importDoc) throw new ConvexError("Import not found");
-    const page = await ctx.db
-      .query("audienceImportRows")
-      .withIndex("by_importId_and_line", (q) => q.eq("importId", args.importId))
-      .paginate({ numItems: 100, cursor: args.cursor });
-    let contacts = 0;
-    let fields = 0;
-    let notes = 0;
-    for (const row of page.page) {
-      const change = await backfillFor(ctx, importDoc.workspaceId, row);
-      if (!change) continue;
-      contacts++;
-      fields += change.fields;
-      if (change.noted) notes++;
-    }
-    return { contacts, fields, notes, isDone: page.isDone, continueCursor: page.continueCursor };
-  },
-});
-
-export const previewBackfill = internalAction({
-  args: { workspaceId: v.id("workspaces") },
-  handler: async (ctx, args) => {
-    const imports: Array<{ importId: Id<"audienceImports">; name: string }> = await ctx.runQuery(
-      internal.audience.backfillList,
-      { workspaceId: args.workspaceId }
-    );
-    const report = [];
-    for (const item of imports) {
-      const total = { name: item.name, importId: item.importId, contacts: 0, fields: 0, notes: 0 };
-      let cursor: string | null = null;
-      for (;;) {
-        const page: { contacts: number; fields: number; notes: number; isDone: boolean; continueCursor: string } =
-          await ctx.runQuery(internal.audience.backfillPage, { importId: item.importId, cursor });
-        total.contacts += page.contacts;
-        total.fields += page.fields;
-        total.notes += page.notes;
-        if (page.isDone) break;
-        cursor = page.continueCursor;
-      }
-      report.push(total);
-    }
-    return report;
-  },
-});
-
-export const backfillImport = internalMutation({
-  args: { importId: v.id("audienceImports"), cursor: v.optional(v.union(v.string(), v.null())) },
-  handler: async (ctx, args) => {
-    const importDoc = await ctx.db.get("audienceImports", args.importId);
-    if (!importDoc) return;
-    const page = await ctx.db
-      .query("audienceImportRows")
-      .withIndex("by_importId_and_line", (q) => q.eq("importId", args.importId))
-      .paginate({ numItems: 100, cursor: args.cursor ?? null });
-    for (const row of page.page) {
-      const change = await backfillFor(ctx, importDoc.workspaceId, row);
-      if (!change) continue;
-      await ctx.db.patch("contacts", change.contact._id, { attributes: change.attributes, remark: change.remark });
-      if (change.noted) await refreshContactSearch(ctx, change.contact._id);
-    }
-    if (!page.isDone) {
-      await ctx.scheduler.runAfter(0, internal.audience.backfillImport, {
-        importId: args.importId,
-        cursor: page.continueCursor,
-      });
-    }
-  },
-});
 
 /** What an import put in a contact's fields, read from its row. */
 const importedFields = (row: Doc<"audienceImportRows">) =>
@@ -777,15 +560,6 @@ export const stripImportFields = internalMutation({
         importId: args.importId,
         cursor: page.continueCursor,
       });
-    }
-  },
-});
-
-export const backfillWorkspace = internalMutation({
-  args: { workspaceId: v.id("workspaces") },
-  handler: async (ctx, args) => {
-    for (const row of await backfillImports(ctx, args.workspaceId)) {
-      await ctx.scheduler.runAfter(0, internal.audience.backfillImport, { importId: row._id });
     }
   },
 });

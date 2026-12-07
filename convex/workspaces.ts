@@ -231,14 +231,6 @@ export const getBySlug = query({
   },
 });
 
-export const get = query({
-  args: { workspaceId: v.id("workspaces") },
-  handler: async (ctx, args) => {
-    await requireWorkspace(ctx, args.workspaceId);
-    return await ctx.db.get("workspaces", args.workspaceId);
-  },
-});
-
 // Counts for the workspace overview cards.
 export const summary = query({
   args: { workspaceId: v.id("workspaces") },
@@ -521,19 +513,6 @@ export const clearLogo = mutation({
   },
 });
 
-export const rotateWebhookSecret = mutation({
-  args: { workspaceId: v.id("workspaces") },
-  handler: async (ctx, args) => {
-    await requireWorkspace(ctx, args.workspaceId);
-    const secret = randomKey(32);
-    await ctx.db.patch(args.workspaceId, {
-      webhookSecret: secret,
-      updatedAt: Date.now(),
-    });
-    return { secret };
-  },
-});
-
 export const setStatus = mutation({
   args: {
     workspaceId: v.id("workspaces"),
@@ -697,41 +676,6 @@ async function deleteWorkspace(ctx: MutationCtx, workspaceId: Id<"workspaces">) 
 
   await ctx.db.delete(workspaceId);
 }
-
-/**
- * Delete a website's workspace when its owner deletes the website on
- * Magicwebs. Called by Magicwebs as the user, so it only reaches a workspace
- * Magicwebs made that is on the caller's own list. A workspace already gone
- * is not an error: the website is being deleted either way.
- */
-export const removeForUser = mutation({
-  args: { workspaceSlug: v.string() },
-  handler: async (ctx, args) => {
-    const principal = await requireSignedIn(ctx);
-    if (principal.role !== "user") {
-      throw new ConvexError("Only a personal account can delete a workspace this way.");
-    }
-    const workspace = await ctx.db
-      .query("workspaces")
-      .withIndex("by_slug", (q) => q.eq("slug", args.workspaceSlug))
-      .unique();
-    if (!workspace) return { deleted: false };
-    if (!principal.workspaceIds.includes(workspace._id)) {
-      throw new AuthError("You do not have access to this workspace.");
-    }
-    if (workspace.source !== "magicwebs") {
-      throw new ConvexError("Only a workspace made for a Magicwebs website can be deleted from Magicwebs.");
-    }
-    await deleteWorkspace(ctx, workspace._id);
-    const user = await ctx.db.get("users", principal.userId);
-    if (user) {
-      await ctx.db.patch("users", user._id, {
-        workspaceIds: user.workspaceIds.filter((id) => id !== workspace._id),
-      });
-    }
-    return { deleted: true };
-  },
-});
 
 /** The signed-in user's own workspaces, for their switcher. Empty for anyone else. */
 export const mine = query({

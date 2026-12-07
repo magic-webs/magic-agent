@@ -12,7 +12,7 @@ import {
 import { mutation, internalMutation } from "./functions";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import { adReferral, channelType, escalationDepartment, kvPair } from "./schema";
+import { adReferral, channelType, escalationDepartment } from "./schema";
 import { deleteMessage, linkWamids, noteSent } from "./lib/delivery";
 import { fileUrl } from "./lib/files";
 import { historyText, type Outbound } from "./lib/whatsappSend";
@@ -58,7 +58,6 @@ import {
   type ChatLimit,
   requireAgent,
   requireArea,
-  requireContact,
   requireConversation,
   requirePermission,
   requireWorkspace,
@@ -484,64 +483,6 @@ async function spokeLast(
   );
   return spoken?.role === "user";
 }
-
-/**
- * Open a thread with somebody the workspace already knows, from the inbox.
- *
- * Get-or-create, on the same (contact, agent) key the inbound webhook uses, so
- * "New conversation" on a contact who has written before lands on the thread
- * that already exists rather than forking a second one beside it. No message
- * is sent: this only puts the thread on screen so the composer has somewhere
- * to post to.
- */
-export const startFromContact = mutation({
-  args: {
-    contactId: v.id("contacts"),
-    agentId: v.id("agents"),
-  },
-  handler: async (ctx, args) => {
-    const contact = await requireContact(ctx, args.contactId);
-    const agent = await requireAgent(ctx, args.agentId);
-    if (agent.workspaceId !== contact.workspaceId) {
-      throw new ConvexError("That agent belongs to another workspace.");
-    }
-
-    const existing = await ctx.db
-      .query("conversations")
-      .withIndex("by_contact_agent", (q) =>
-        q.eq("contactId", args.contactId).eq("agentId", args.agentId)
-      )
-      .unique();
-    if (existing) return { conversationId: existing._id, created: false };
-
-    // Where a reply would go out. A WhatsApp thread with no channel attached
-    // can be read but not answered, so prefer a live one and settle for a
-    // paused one rather than leaving it unset.
-    const channels = await ctx.db
-      .query("channels")
-      .withIndex("by_agent", (q) => q.eq("agentId", args.agentId))
-      .collect();
-    const matching = channels.filter((c) => c.type === contact.channelType);
-    const channel =
-      matching.find((c) => c.status === "active") ?? matching[0] ?? undefined;
-
-    const now = Date.now();
-    const conversationId = await insertConversation(ctx, {
-      workspaceId: contact.workspaceId,
-      agentId: args.agentId,
-      activeAgentId: args.agentId,
-      handoffCount: 0,
-      contactId: args.contactId,
-      channelId: channel?._id,
-      channelType: contact.channelType,
-      status: "open",
-      messageCount: 0,
-      lastMessageAt: now,
-      createdAt: now,
-    });
-    return { conversationId, created: true };
-  },
-});
 
 function withAdImageUrl<T extends { imageKey?: string }>(referral: T) {
   return { ...referral, imageUrl: referral.imageKey ? fileUrl(referral.imageKey) : null };
@@ -2221,47 +2162,6 @@ export const saveContactDetail = internalMutation({
     attributes.push({ key: args.field, value });
     await ctx.db.patch(args.contactId, { attributes: attributes.slice(-40) });
     return { success: true, stored: args.field };
-  },
-});
-
-export const getContactInternal = internalQuery({
-  args: { contactId: v.id("contacts") },
-  handler: async (ctx, args) => {
-    return await ctx.db.get("contacts", args.contactId);
-  },
-});
-
-export const listContacts = query({
-  args: { workspaceId: v.id("workspaces"), limit: v.optional(v.number()) },
-  handler: async (ctx, args) => {
-    await requireWorkspace(ctx, args.workspaceId);
-    return await ctx.db
-      .query("contacts")
-      .withIndex("by_workspace", (q) => q.eq("workspaceId", args.workspaceId))
-      .order("desc")
-      .take(args.limit ?? 100);
-  },
-});
-
-export const updateContact = mutation({
-  args: {
-    contactId: v.id("contacts"),
-    name: v.optional(v.string()),
-    phone: v.optional(v.string()),
-    email: v.optional(v.string()),
-    company: v.optional(v.string()),
-    attributes: v.optional(v.array(kvPair)),
-  },
-  handler: async (ctx, args) => {
-    await requireContact(ctx, args.contactId);
-    const { contactId, ...rest } = args;
-    const patch: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(rest)) {
-      if (value !== undefined) patch[key] = value;
-    }
-    await ctx.db.patch(contactId, patch);
-    await refreshContactSearch(ctx, contactId);
-    return { success: true };
   },
 });
 

@@ -437,37 +437,6 @@ export const upcomingFestivals = query({
   },
 });
 
-/** WhatsApp contacts, newest first, for setting birthdays by hand. */
-export const contacts = query({
-  args: { workspaceId: v.id("workspaces"), search: v.optional(v.string()) },
-  handler: async (ctx, args) => {
-    await requireArea(ctx, args.workspaceId, "marketing");
-    const rows = await ctx.db
-      .query("contacts")
-      .withIndex("by_workspace", (q) => q.eq("workspaceId", args.workspaceId))
-      .order("desc")
-      .take(500);
-
-    const needle = args.search?.trim().toLowerCase() ?? "";
-    return rows
-      .filter((contact) => contact.channelType === "whatsapp")
-      .filter(
-        (contact) =>
-          !needle ||
-          [contact.name, contact.phone, contact.externalId, contact.company]
-            .filter(Boolean)
-            .some((field) => field!.toLowerCase().includes(needle))
-      )
-      .slice(0, 150)
-      .map((contact) => ({
-        _id: contact._id,
-        label: contact.name ?? contact.phone ?? contact.externalId,
-        phone: contact.phone ?? contact.externalId,
-        birthday: contact.birthday ?? null,
-      }));
-  },
-});
-
 // ---------------------------------------------------------------- mutations
 
 export const ensureDesk = mutation({

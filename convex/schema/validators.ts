@@ -170,7 +170,7 @@ export const chatScope = v.union(
   v.literal("assigned")
 );
 
-// The retired stages stay readable until migrations:workspaceStages clears them.
+// Retired stages stay readable on old rows.
 export const storedWorkspaceStage = v.union(
   workspaceStage,
   v.literal("onboarding"),

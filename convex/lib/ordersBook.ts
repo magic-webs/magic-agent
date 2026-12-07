@@ -106,11 +106,6 @@ export function statusForStage(stage: string | undefined | null): OrderStatus {
     : "new";
 }
 
-/** The stage an old status becomes, in a book that has the default stages. */
-export function stageForStatus(status: string, stages: string[]): string | undefined {
-  return stages.find((stage) => slug(stage) === status) ?? stages[0];
-}
-
 /**
  * "2 × Classic tee (M, black)" per line, back into lines. The separator is a
  * new line or a semicolon — never a comma, which options are full of.
@@ -128,43 +123,6 @@ export function parseItems(
         ? { quantity: match[1], productName: match[2].trim() }
         : { quantity: "1", productName: line };
     });
-}
-
-/** An old order's lines as the book's `items` text. */
-export function itemsText(
-  items: Array<{
-    productName: string;
-    quantity: string;
-    specs: Array<{ key: string; value: string }>;
-  }>
-): string {
-  return items
-    .map((item) => {
-      const specs = item.specs
-        .filter((spec) => spec.key.trim() && spec.value.trim())
-        .map((spec) => `${spec.key}: ${spec.value}`)
-        .join(", ");
-      return `${item.quantity} × ${item.productName}${specs ? ` (${specs})` : ""}`;
-    })
-    .join("\n");
-}
-
-/** An old order's delivery block as the book's `delivery` text. */
-export function deliveryText(
-  delivery: Doc<"orders">["delivery"]
-): string | undefined {
-  if (!delivery) return undefined;
-  const where = [
-    delivery.address,
-    delivery.city,
-    delivery.postcode,
-    delivery.country,
-  ]
-    .filter((part) => part?.trim())
-    .join(", ");
-  const when = delivery.requiredDate?.trim();
-  const text = [where, when ? `needed by ${when}` : ""].filter(Boolean).join(" — ");
-  return text || undefined;
 }
 
 /**

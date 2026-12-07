@@ -503,17 +503,6 @@ export const recordActions = internalMutation({
   },
 });
 
-export const replyForSpeech = internalQuery({
-  args: { itemId: v.id("genieItems") },
-  handler: async (ctx, args) => {
-    const item = await ctx.db.get("genieItems", args.itemId);
-    if (!item || item.kind === "user") throw new ConvexError("Only Genie's replies can be played.");
-    const thread = await ownThread(ctx, item.threadId);
-    if (!thread) throw new ConvexError("That Genie chat no longer exists.");
-    return { workspaceId: thread.workspaceId, kind: item.kind, text: item.text };
-  },
-});
-
 export const finish = internalMutation({
   args: {
     threadId: v.id("genieThreads"),

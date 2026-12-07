@@ -74,14 +74,6 @@ export const listByWorkspace = query({
   },
 });
 
-export const get = query({
-  args: { toolId: v.id("tools") },
-  handler: async (ctx, args) => {
-    await requireTool(ctx, args.toolId);
-    return await ctx.db.get("tools", args.toolId);
-  },
-});
-
 export const create = mutation({
   args: {
     workspaceId: v.id("workspaces"),

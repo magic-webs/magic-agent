@@ -4,8 +4,7 @@ import { internalMutation, mutation } from "./functions";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { requireOwner } from "./lib/auth";
-import { deleteConversation, insertConversation, patchConversation, searchTextFor } from "./lib/inbox";
-import { deleteMessage } from "./lib/delivery";
+import { insertConversation, patchConversation, searchTextFor } from "./lib/inbox";
 import { normalisePhone } from "./lib/notifications";
 import {
   listIn,
@@ -580,38 +579,5 @@ export const runPage = internalAction({
     });
     if (running) await ctx.scheduler.runAfter(0, internal.crmImports.runPage, args);
     return null;
-  },
-});
-
-export const undo = internalMutation({
-  args: { workspaceId: v.id("workspaces"), contactsSince: v.number() },
-  handler: async (ctx, args): Promise<{ removed: number; more: boolean }> => {
-    const mappings = await ctx.db
-      .query("crmImportedChats")
-      .withIndex("by_workspace_chat", (q) => q.eq("workspaceId", args.workspaceId))
-      .take(20);
-    for (const mapping of mappings) {
-      const thread = await ctx.db.get("conversations", mapping.conversationId);
-      if (thread) {
-        const messages = await ctx.db
-          .query("messages")
-          .withIndex("by_conversation", (q) => q.eq("conversationId", thread._id))
-          .collect();
-        for (const message of messages) await deleteMessage(ctx, message);
-        await deleteConversation(ctx, thread);
-        const contact = await ctx.db.get("contacts", thread.contactId);
-        const other = await ctx.db
-          .query("conversations")
-          .withIndex("by_contact_agent", (q) => q.eq("contactId", thread.contactId))
-          .first();
-        if (contact && !other && contact.source === "import" && contact.createdAt >= args.contactsSince) {
-          await ctx.db.delete("contacts", contact._id);
-        }
-      }
-      await ctx.db.delete("crmImportedChats", mapping._id);
-    }
-    const more = mappings.length === 20;
-    if (more) await ctx.scheduler.runAfter(0, internal.crmImports.undo, args);
-    return { removed: mappings.length, more };
   },
 });

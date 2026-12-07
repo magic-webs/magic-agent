@@ -27,7 +27,7 @@ Convex agent skills for common tasks can be installed by running
 There is no production Convex deployment. The live site, agent.magicwebs.ai,
 runs on the dev deployment (`dev:fine-pony-728` in `.env.local`). Run
 migrations and data commands without `--prod`, for example
-`bunx convex run migrations:campaignCosts`. Pushing functions with
+`bunx convex run migrations:teamStats`. Pushing functions with
 `bunx convex dev` changes what customers use straight away.
 
 # Comments

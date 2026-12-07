@@ -16,7 +16,6 @@ import {
   requireScope,
   requireScopedWorkspace,
   requireArea,
-  requireWorkspace,
 } from "./lib/auth";
 import {
   BILLING_CATEGORIES,
@@ -30,8 +29,6 @@ import {
   workspaceAiPricing,
   workspaceCurrency,
   homeMarket,
-  metaCostOf,
-  metaRatesFor,
   quote,
   toMicros,
   workspaceMarkups,
@@ -315,15 +312,6 @@ function aiPricingView(
     updatedAt: card.updatedAt,
   };
 }
-
-/** What an account pays per message, for its own billing page. */
-export const prices = query({
-  args: { workspaceId: v.id("workspaces") },
-  handler: async (ctx, args): Promise<PriceView | null> => {
-    await requireWorkspace(ctx, args.workspaceId);
-    return await pricesFor(ctx, args.workspaceId);
-  },
-});
 
 /** An account's own markup and the default, for the admin editor. */
 export const markups = query({
@@ -925,26 +913,6 @@ export const clearMarkups = mutation({
 
 const MAX_RAMP_REPLIES = 10_000;
 
-/** An account's own AI reply prices and the default, for the admin editor. */
-export const aiPricing = query({
-  args: { workspaceId: v.optional(v.id("workspaces")) },
-  handler: async (ctx, args) => {
-    const principal = await requireScope(ctx, "billing");
-    if (args.workspaceId && !covers(principal, args.workspaceId)) {
-      throw new ConvexError("You do not have access to this workspace.");
-    }
-    const fallback = await defaultAiPricing(ctx);
-    const own = args.workspaceId
-      ? await workspaceAiPricing(ctx, args.workspaceId)
-      : null;
-    return {
-      own: own ? aiPricingView(own, "workspace") : null,
-      default: fallback ? aiPricingView(fallback, "default") : null,
-      builtIn: DEFAULT_AI_PRICING,
-    };
-  },
-});
-
 /**
  * Set what an agent's reply costs — for one account, or, with no workspace,
  * the default. Prices arrive in whole currency units.
@@ -1018,54 +986,5 @@ export const clearAiPricing = mutation({
     const existing = await workspaceAiPricing(ctx, args.workspaceId);
     if (existing) await ctx.db.delete("aiPricing", existing._id);
     return null;
-  },
-});
-
-/**
- * Turn the old flat rate cards into markups over Meta's rates, so an account
- * pays what it did for a message to its home market. Needs Meta's rates for
- * that market imported first: `bunx convex run billing:migrateRateCards`.
- */
-export const migrateRateCards = internalMutation({
-  args: {},
-  handler: async (ctx) => {
-    const cards = await ctx.db.query("billingRates").take(1_000);
-    const currency = await billingCurrency(ctx);
-    let migrated = 0;
-    for (const card of cards) {
-      const existing = card.workspaceId
-        ? await workspaceMarkups(ctx, card.workspaceId)
-        : await defaultMarkups(ctx);
-      if (!existing) {
-        const market = card.workspaceId
-          ? await homeMarket(ctx, card.workspaceId)
-          : "IN";
-        const rates = await metaRatesFor(ctx, market, currency);
-        if (!rates) {
-          throw new ConvexError(
-            `Import Meta's rates for ${marketLabel(market)} first.`
-          );
-        }
-        const markupFor = (category: MessageCategory) => ({
-          fixedMicros: Math.max(
-            0,
-            card[`${category}Micros`] - metaCostOf(rates, category)
-          ),
-          percent: 0,
-        });
-        const service = markupFor("service");
-        await ctx.db.insert("billingMarkups", {
-          workspaceId: card.workspaceId,
-          service,
-          utility: markupFor("utility"),
-          marketing: markupFor("marketing"),
-          authentication: markupFor("authentication"),
-          updatedAt: Date.now(),
-        });
-        migrated++;
-      }
-      await ctx.db.delete("billingRates", card._id);
-    }
-    return { migrated };
   },
 });

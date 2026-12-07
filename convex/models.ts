@@ -10,7 +10,7 @@ import {
   query,
   type MutationCtx,
 } from "./_generated/server";
-import { internalMutation, mutation } from "./functions";
+import { mutation } from "./functions";
 import type { Doc } from "./_generated/dataModel";
 import { requireModify, requireScope, requireSignedIn } from "./lib/auth";
 import {
@@ -208,21 +208,6 @@ export const reset = mutation({
     if (!existing) return { reset: false };
     await ctx.db.delete(existing._id);
     return { reset: true };
-  },
-});
-
-/** Delete every `aiModels` row for a model that is not in `MODELS`. */
-export const removeCustomModels = internalMutation({
-  args: {},
-  handler: async (ctx) => {
-    const rows = await ctx.db.query("aiModels").collect();
-    const removed: string[] = [];
-    for (const row of rows) {
-      if (builtinModel(row.modelId)) continue;
-      await ctx.db.delete(row._id);
-      removed.push(row.modelId);
-    }
-    return { removed };
   },
 });
 

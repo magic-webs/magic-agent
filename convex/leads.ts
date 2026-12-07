@@ -83,11 +83,6 @@ export const ensureDefaultStages = mutation({
   },
 });
 
-export const ensureDefaultStagesInternal = internalMutation({
-  args: { workspaceId: v.id("workspaces") },
-  handler: async (ctx, args) => await ensureStages(ctx, args.workspaceId),
-});
-
 /** Just the stages' names, in pipeline order, for pickers. */
 export const stageNames = query({
   args: { workspaceId: v.id("workspaces") },

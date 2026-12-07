@@ -18,7 +18,7 @@ import {
   type MutationCtx,
   type QueryCtx,
 } from "./_generated/server";
-import { mutation, internalMutation } from "./functions";
+import { mutation } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
 import { requireArea, requireOwner, requireWorkspace } from "./lib/auth";
 import { assertSeat } from "./lib/account";
@@ -309,19 +309,6 @@ export const remove = mutation({
     // the customer was actually told; the reader falls back to "your team".
     await ctx.db.delete(args.memberId);
     return { success: true };
-  },
-});
-
-/** Called when a reply goes out under their name. */
-export const recordReply = internalMutation({
-  args: { memberId: v.id("teamMembers") },
-  handler: async (ctx, args) => {
-    const member = await ctx.db.get("teamMembers", args.memberId);
-    if (!member) return;
-    await ctx.db.patch(args.memberId, {
-      messageCount: member.messageCount + 1,
-      lastActiveAt: Date.now(),
-    });
   },
 });
 

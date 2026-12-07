@@ -133,9 +133,6 @@ export function welcomeBonusOf(
   return bonus.find((entry) => entry.currency === currency)?.amountMicros ?? 0;
 }
 
-/** An auto-recharge amount a company has not chosen yet. */
-export const DEFAULT_RECHARGE_MICROS = toMicros(2000);
-
 /** The most one wallet payment may be — a slipped digit, not a top-up. */
 export const MAX_TOPUP_MICROS = toMicros(500_000);
 
@@ -909,9 +906,6 @@ export function accessOf(args: {
       : "Your free trial has ended.",
   };
 }
-
-/** Whether the dashboard should open. Only a lapsed account is shut out. */
-export const isLocked = (access: Access) => access.state === "locked";
 
 // --- Tax details ---------------------------------------------------------------
 

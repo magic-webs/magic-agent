@@ -494,9 +494,6 @@ export const requireAgent = async (ctx: Ctx, id: Id<"agents">) =>
 export const requireProduct = async (ctx: Ctx, id: Id<"products">) =>
   viaWorkspaceField(ctx, await ctx.db.get("products", id), "Product not found");
 
-export const requireOrder = async (ctx: Ctx, id: Id<"orders">) =>
-  viaWorkspaceField(ctx, await ctx.db.get("orders", id), "Order not found");
-
 export const requireChannel = async (ctx: Ctx, id: Id<"channels">) =>
   viaWorkspaceField(ctx, await ctx.db.get("channels", id), "Channel not found");
 

@@ -729,9 +729,6 @@ export function splitMediaHeader(
   ];
 }
 
-/** Long text has to be split; WhatsApp caps a body at 4096. */
-export const MAX_TEXT_BODY = CAP.text;
-
 /**
  * What the model sees in replayed history for a rich message: the words the
  * customer read, and nothing describing the controls.

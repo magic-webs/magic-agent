@@ -10,21 +10,17 @@ import { ConvexError, v } from "convex/values";
 import {
   query,
 } from "./_generated/server";
-import { internalMutation, mutation } from "./functions";
+import { mutation } from "./functions";
 import { requireModify, requireScope, requireWorkspace } from "./lib/auth";
-import { allPlans, billingSettings, billingTermsFor } from "./lib/account";
+import { allPlans, billingSettings } from "./lib/account";
 import { defaultAiPricing, toMicros, workspaceCurrency } from "./lib/billing";
 import {
   DEFAULT_PLANS,
   DEFAULT_SETTINGS,
-  DEFAULT_CURRENCY_TERMS,
-  PAY_AS_YOU_GO,
   PLATFORM_CURRENCY,
-  USD_PRICES,
   allCurrencyTerms,
   planCurrency,
   publicPricing,
-  usdTwin,
 } from "./lib/plans";
 import { isValidCurrency } from "./lib/regional";
 import { slugify } from "./lib/shared";
@@ -100,27 +96,6 @@ export const currency = query({
     }
     const settings = await billingSettings(ctx);
     return settings?.currency ?? PLATFORM_CURRENCY;
-  },
-});
-
-/** The plans a workspace may choose between, and what an extra agent costs. */
-export const catalogue = query({
-  args: { workspaceId: v.id("workspaces") },
-  handler: async (ctx, args) => {
-    await requireWorkspace(ctx, args.workspaceId);
-    const terms = await billingTermsFor(ctx, args.workspaceId);
-    if (!terms) return null;
-    const { settings } = terms;
-    const plans = (await allPlans(ctx)).filter(
-      (plan) => planCurrency(plan) === settings.currency
-    );
-    return {
-      currency: settings.currency,
-      gstPercent: settings.gstPercent,
-      extraAgentListMicros: settings.extraAgentListMicros,
-      extraAgentPriceMicros: settings.extraAgentPriceMicros,
-      plans: plans.filter((plan) => plan.status === "active"),
-    };
   },
 });
 
@@ -495,113 +470,5 @@ export const removePlan = mutation({
     }
     await ctx.db.delete("billingPlans", args.planId);
     return null;
-  },
-});
-
-/**
- * Mark the plans made before currencies as INR and add a USD copy of each,
- * with USD terms if there are none. Safe to run again: a plan that already
- * has its USD twin is left alone. `bunx convex run plans:addUsdPlans`
- */
-export const addUsdPlans = internalMutation({
-  args: {},
-  handler: async (ctx) => {
-    const plans = await allPlans(ctx);
-    for (const plan of plans) {
-      if (!plan.currency) {
-        await ctx.db.patch("billingPlans", plan._id, {
-          currency: PLATFORM_CURRENCY,
-        });
-      }
-    }
-    const inr = plans.filter(
-      (plan) => planCurrency(plan) === PLATFORM_CURRENCY
-    );
-    const now = Date.now();
-    let added = 0;
-    for (const plan of inr) {
-      const twin = plans.find(
-        (other) => other.code === plan.code && other.currency === "USD"
-      );
-      if (twin) continue;
-      const usd = USD_PRICES[plan.code] ?? {
-        price: Math.round(plan.priceMicros / 100 / 1_000_000),
-        list: Math.round(plan.listPriceMicros / 100 / 1_000_000),
-      };
-      const twinPrices = plan.perAgent
-        ? usdTwin(plan)
-        : {
-            listPriceMicros: toMicros(Math.max(usd.list, usd.price)),
-            priceMicros: toMicros(usd.price),
-          };
-      // A per-agent plan with no USD prices of its own is left to an admin.
-      if (!twinPrices) continue;
-      await ctx.db.insert("billingPlans", {
-        code: plan.code,
-        currency: "USD",
-        name: plan.name,
-        description: plan.description,
-        listPriceMicros: twinPrices.listPriceMicros,
-        priceMicros: twinPrices.priceMicros,
-        perAgent: "perAgent" in twinPrices ? twinPrices.perAgent : undefined,
-        includedAiAgents: plan.includedAiAgents,
-        includedHumanAgents: plan.includedHumanAgents,
-        features: plan.features,
-        highlighted: plan.highlighted,
-        status: plan.status,
-        sortOrder: plan.sortOrder,
-        createdAt: now,
-        updatedAt: now,
-      });
-      added++;
-    }
-
-    const settings = await billingSettings(ctx);
-    if (
-      settings &&
-      !settings.currencies?.some((entry) => entry.currency === "USD")
-    ) {
-      await ctx.db.patch("billingSettings", settings._id, {
-        currencies: [...(settings.currencies ?? []), ...DEFAULT_CURRENCY_TERMS],
-        updatedAt: now,
-      });
-    }
-    return { added };
-  },
-});
-
-/**
- * Put the Pay as you go plan on sale in every currency that has a starting
- * price for it, at the end of the cards. Safe to run again: a currency that
- * already has it is left alone. `bunx convex run plans:addPayAsYouGo`
- */
-export const addPayAsYouGo = internalMutation({
-  args: {},
-  handler: async (ctx) => {
-    const template = DEFAULT_PLANS.find((plan) => plan.code === PAY_AS_YOU_GO);
-    if (!template) return { added: 0 };
-    const plans = await allPlans(ctx);
-    const now = Date.now();
-    let sortOrder =
-      plans.reduce((max, plan) => Math.max(max, plan.sortOrder), -1) + 1;
-    let added = 0;
-    const usd = usdTwin(template);
-    for (const prices of [{ currency: PLATFORM_CURRENCY }, ...(usd ? [usd] : [])]) {
-      const exists = plans.some(
-        (plan) =>
-          plan.code === PAY_AS_YOU_GO && planCurrency(plan) === prices.currency
-      );
-      if (exists) continue;
-      await ctx.db.insert("billingPlans", {
-        ...template,
-        ...prices,
-        status: "active",
-        sortOrder: sortOrder++,
-        createdAt: now,
-        updatedAt: now,
-      });
-      added++;
-    }
-    return { added };
   },
 });

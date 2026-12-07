@@ -1,7 +1,7 @@
 import { ConvexError, v } from "convex/values";
 import { internal } from "../_generated/api";
 import { internalAction, internalMutation, internalQuery } from "../_generated/server";
-import { homeMarket, quote } from "../lib/billing";
+import { quote } from "../lib/billing";
 import { walletFor } from "../lib/wallet";
 import { normalisePhone } from "../lib/notifications";
 import { takesHandoffs } from "../lib/shared";
@@ -93,18 +93,6 @@ export const price = internalQuery({
     }
     const wallet = await walletFor(ctx, args.workspaceId);
     return { currency, costMicros, balanceMicros: wallet?.balanceMicros ?? null };
-  },
-});
-
-export const homeQuote = internalQuery({
-  args: { workspaceId: v.id("workspaces"), category },
-  handler: async (ctx, args) => {
-    const priced = await quote(ctx, {
-      workspaceId: args.workspaceId,
-      market: await homeMarket(ctx, args.workspaceId),
-      category: args.category,
-    });
-    return { currency: priced.currency, amountMicros: priced.amountMicros };
   },
 });
 

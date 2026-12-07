@@ -53,18 +53,6 @@ export function fieldKeyProblem(fields: RecordField[]): string | null {
   return null;
 }
 
-export const RECORD_FIELD_TYPES: Array<{
-  value: RecordFieldType;
-  label: string;
-  hint: string;
-}> = [
-  { value: "text", label: "Text", hint: "A name, an address, a free answer." },
-  { value: "number", label: "Number", hint: "A count, an amount, a duration." },
-  { value: "select", label: "Choice", hint: "One of a fixed list you set." },
-  { value: "boolean", label: "Yes / no", hint: "A straight yes or no." },
-  { value: "date", label: "Date", hint: "A day, or a day and a time." },
-];
-
 // ---------------------------------------------------------------------------
 // The three moments a record can announce
 // ---------------------------------------------------------------------------

@@ -40,8 +40,6 @@ export const BILLING_AREAS: WorkspaceArea[] = ["billing_plan", "billing_wallet",
 
 const isBilling = (area: WorkspaceArea) => BILLING_AREAS.includes(area);
 
-export const BILLING_TABS: BillingTab[] = ["plan", "wallet", "usage"];
-
 /** The billing tab an area is, for the tabs an administrator hides from a workspace. */
 export const TAB_OF_AREA: Partial<Record<WorkspaceArea, BillingTab>> = {
   billing_plan: "plan",

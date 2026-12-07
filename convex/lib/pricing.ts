@@ -62,8 +62,3 @@ export function costNanoUsd(
     (inputTokens * price.input + outputTokens * price.output) / 1_000_000;
   return { costNanoUsd: Math.round(usd * NANO), priced: true };
 }
-
-/** Nano-USD back to dollars, for display. */
-export function nanoUsdToUsd(nano: number): number {
-  return nano / NANO;
-}

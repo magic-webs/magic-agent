@@ -290,25 +290,6 @@ export const unregister = mutation({
   },
 });
 
-/** The registered devices, for a settings screen. */
-export const listDevices = query({
-  args: { workspaceId: v.id("workspaces") },
-  handler: async (ctx, args) => {
-    await requireWorkspace(ctx, args.workspaceId);
-    const rows = await ctx.db
-      .query("pushTokens")
-      .withIndex("by_workspace", (q) => q.eq("workspaceId", args.workspaceId))
-      .collect();
-    return rows.map((row) => ({
-      _id: row._id,
-      platform: row.platform,
-      deviceName: row.deviceName ?? null,
-      active: row.disabledAt === undefined,
-      createdAt: row.createdAt,
-    }));
-  },
-});
-
 /** The bell's list: the latest pushes, newest first. */
 export const inbox = query({
   args: { workspaceId: v.id("workspaces"), limit: v.optional(v.number()) },

@@ -1866,3 +1866,29 @@ export const conversationStatsForWorkspace = internalMutation({
     }
   },
 });
+
+export const deskStamps = internalMutation({
+  args: { cursor: v.optional(v.union(v.string(), v.null())) },
+  handler: async (ctx, args) => {
+    const page = await ctx.db
+      .query("conversations")
+      .paginate({ numItems: 200, cursor: args.cursor ?? null });
+    for (const row of page.page) {
+      if (row.status === "closed" && row.closedAt === undefined) {
+        await ctx.db.patch("conversations", row._id, {
+          closedAt: row.lastMessageAt,
+          closedByMemberId: row.assignedMemberId ?? row.repliedMemberIds?.at(-1),
+        });
+      } else if (row.status === "escalated" && row.escalatedAt === undefined) {
+        await ctx.db.patch("conversations", row._id, {
+          escalatedAt: row.assignedAt ?? row.lastMessageAt,
+        });
+      }
+    }
+    if (!page.isDone) {
+      await ctx.scheduler.runAfter(0, internal.migrations.deskStamps, {
+        cursor: page.continueCursor,
+      });
+    }
+  },
+});

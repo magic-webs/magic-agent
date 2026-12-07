@@ -211,6 +211,7 @@ import type * as supportAccess from "../supportAccess.js";
 import type * as supportAdmin from "../supportAdmin.js";
 import type * as supportSend from "../supportSend.js";
 import type * as team from "../team.js";
+import type * as teamPerformance from "../teamPerformance.js";
 import type * as telegram from "../telegram.js";
 import type * as templateMediaHandles from "../templateMediaHandles.js";
 import type * as tools from "../tools.js";
@@ -440,6 +441,7 @@ declare const fullApi: ApiFromModules<{
   supportAdmin: typeof supportAdmin;
   supportSend: typeof supportSend;
   team: typeof team;
+  teamPerformance: typeof teamPerformance;
   telegram: typeof telegram;
   templateMediaHandles: typeof templateMediaHandles;
   tools: typeof tools;

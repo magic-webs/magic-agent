@@ -242,6 +242,10 @@ export const conversationsTables = {
     assignedByMemberId: v.optional(v.id("teamMembers")),
     repliedMemberIds: v.optional(v.array(v.id("teamMembers"))),
     escalationDepartment: v.optional(escalationDepartment),
+    escalatedAt: v.optional(v.number()),
+    firstTeamReplyAt: v.optional(v.number()),
+    closedAt: v.optional(v.number()),
+    closedByMemberId: v.optional(v.id("teamMembers")),
     importedAt: v.optional(v.number()),
     adSource: v.optional(v.object({ ...adReferral.fields, at: v.number() })),
     createdAt: v.number(),
@@ -277,6 +281,8 @@ export const conversationsTables = {
       "assignedMemberId",
       "lastMessageAt",
     ])
+    .index("by_workspace_and_escalatedAt", ["workspaceId", "escalatedAt"])
+    .index("by_workspace_and_closedAt", ["workspaceId", "closedAt"])
     .searchIndex("search_inbox", {
       searchField: "searchText",
       filterFields: ["workspaceId", "status", "channelType", "channelId"],

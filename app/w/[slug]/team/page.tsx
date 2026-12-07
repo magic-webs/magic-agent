@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { formatDistanceToNow } from "date-fns";
 import { useAction, useMutation } from "convex/react";
 import { useCachedQuery } from "@/lib/use-cached-query";
@@ -18,6 +19,8 @@ import { SelectField } from "@/components/select-field";
 import { HandoverRulesButton } from "@/components/handover-rules";
 import { RolesButton, roleSummary } from "@/components/access-roles";
 import { useAccess } from "@/components/use-access";
+import { TeamPerformance } from "@/components/team-performance";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -78,6 +81,7 @@ import { putFile } from "@/lib/upload";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
   Alert02Icon,
+  Analytics01Icon,
   ArrowRight02Icon,
   Copy01Icon,
   Key01Icon,
@@ -93,14 +97,10 @@ import {
 } from "@hugeicons/core-free-icons";
 
 /**
- * The team — the AI agents and the human agents, on one page.
+ * The team — the AI agents and the human agents, each on its own tab, and
+ * how the two shared the work on the Performance tab.
  *
- * Two tabs over one idea: a workspace is answered by a roster, and some of
- * that roster is software. The cards are the same shape on both so the
- * comparison is honest — a face, a name, a role, and how much of the talking
- * it has actually done.
- *
- * Laid out as a horizontal rail rather than a grid. A roster is a short list
+ * Each roster is a horizontal rail rather than a grid. A roster is a short list
  * you scan sideways, and a grid of eight makes a team of eight look like a
  * database table. The agents tab links out to the existing Agents page for
  * anything beyond a glance; nothing here duplicates that editor.
@@ -1133,8 +1133,20 @@ function AddHumanAgent({
 
 // ---------------------------------------------------------------------------
 
+const TABS = ["ai", "human", "performance"] as const;
+type TeamTab = (typeof TABS)[number];
+
 export default function TeamPage() {
   const workspace = useWorkspace();
+  const params = useSearchParams();
+  const router = useRouter();
+  const pathname = usePathname();
+  const requested = params.get("tab");
+  const tab: TeamTab = TABS.find((name) => name === requested) ?? "ai";
+  const setTab = (value: TeamTab) =>
+    router.replace(value === "ai" ? pathname : `${pathname}?tab=${value}`, {
+      scroll: false,
+    });
   const base = `/w/${workspace.slug}`;
   const now = useHourBucket();
 
@@ -1252,90 +1264,123 @@ export default function TeamPage() {
           </div>
         </Empty>
       ) : (
-        /* One rail, agents first. They answer first, and a roster split in two
-           is a roster the reader has to join back together to answer the only
-           question this page is asked: who answers for us. */
-        <Rail>
-          {bots.map((agent, index) => (
-            <PosterCard
-              key={agent._id}
-              index={index}
-              eyebrow={
-                agent.kind === "router"
-                  ? "Front desk"
-                  : agent.kind === "follow_up"
-                    ? "Follow-up desk"
-                    : agent.kind === "marketing"
-                      ? "Marketing desk"
-                      : "AI agent"
-              }
-              name={agent.botName}
-              description={agent.role}
-              art={<AgentPortrait name={agent.botName} gender={agent.gender} />}
-              bleed
-              messages={statsById.get(agent._id)?.messages ?? 0}
-              lastMessage={statsById.get(agent._id)?.lastMessage ?? null}
-              status={agent.status === "active" ? "active" : "away"}
-              statusLabel={agent.status}
-              action={{
-                label: "Configure",
-                href: `${base}/agents/${agent._id}`,
-              }}
-            />
-          ))}
+        <Tabs value={tab} onValueChange={(value) => setTab(value as TeamTab)}>
+          <TabsList>
+            <TabsTrigger value="ai">
+              <HugeiconsIcon icon={RoboticIcon} strokeWidth={2} /> AI agents
+            </TabsTrigger>
+            <TabsTrigger value="human">
+              <HugeiconsIcon icon={UserGroupIcon} strokeWidth={2} /> Human agents
+            </TabsTrigger>
+            <TabsTrigger value="performance">
+              <HugeiconsIcon icon={Analytics01Icon} strokeWidth={2} /> Performance
+            </TabsTrigger>
+          </TabsList>
 
-          {/* The tones and tilts run off the index, so the people carry on
-              from where the agents stopped rather than restarting the
-              sequence half way along the rail. */}
-          {people.map((member, index) => (
-            <PosterCard
-              key={member._id}
-              index={bots.length + index}
-              eyebrow={member.isOwner ? "Human agent · Admin" : "Human agent"}
-              name={member.name}
-              description={member.role || member.note || member.email || "Team"}
-              art={
-                <TeamAvatar
+          <TabsContent value="ai">
+            {bots.length === 0 ? (
+              <Empty className="mt-4 border border-dashed">
+                <EmptyHeader>
+                  <EmptyTitle>No AI agents yet</EmptyTitle>
+                  <EmptyDescription>
+                    Build one from a template, or describe the job and let the
+                    model draft it.
+                  </EmptyDescription>
+                </EmptyHeader>
+                <Button nativeButton={false} render={<Link href={`${base}/agents`} />}>
+                  Go to Agents
+                </Button>
+              </Empty>
+            ) : (
+                <Rail>
+                  {bots.map((agent, index) => (
+                    <PosterCard
+                      key={agent._id}
+                      index={index}
+                      eyebrow={
+                        agent.kind === "router"
+                          ? "Front desk"
+                          : agent.kind === "follow_up"
+                            ? "Follow-up desk"
+                            : agent.kind === "marketing"
+                              ? "Marketing desk"
+                              : "AI agent"
+                      }
+                      name={agent.botName}
+                      description={agent.role}
+                      art={<AgentPortrait name={agent.botName} gender={agent.gender} />}
+                      bleed
+                      messages={statsById.get(agent._id)?.messages ?? 0}
+                      lastMessage={statsById.get(agent._id)?.lastMessage ?? null}
+                      status={agent.status === "active" ? "active" : "away"}
+                      statusLabel={agent.status}
+                      action={{
+                        label: "Configure",
+                        href: `${base}/agents/${agent._id}`,
+                      }}
+                    />
+                  ))}
+                </Rail>
+            )}
+          </TabsContent>
+
+          <TabsContent value="human">
+            <Rail>
+              {people.map((member, index) => (
+                <PosterCard
+                  key={member._id}
+                  index={index}
+                  eyebrow={member.isOwner ? "Human agent · Admin" : "Human agent"}
                   name={member.name}
-                  photo={member.photo}
-                  size={124}
+                  description={member.role || member.note || member.email || "Team"}
+                  art={
+                    <TeamAvatar
+                      name={member.name}
+                      photo={member.photo}
+                      size={124}
+                    />
+                  }
+                  messages={member.messageCount}
+                  lastMessage={member.lastMessage}
+                  status={member.status}
+                  statusLabel={member.status}
+                  menu={
+                    <MemberMenu
+                      member={member}
+                      login={loginByMember.get(member._id)}
+                      roles={accessRoles ?? []}
+                      isOwner={isOwner}
+                    />
+                  }
                 />
-              }
-              messages={member.messageCount}
-              lastMessage={member.lastMessage}
-              status={member.status}
-              statusLabel={member.status}
-              menu={
-                <MemberMenu
-                  member={member}
-                  login={loginByMember.get(member._id)}
-                  roles={accessRoles ?? []}
-                  isOwner={isOwner}
-                />
-              }
-            />
-          ))}
+              ))}
 
-          {/* The add tile lives at the end of the rail, so adding somebody is
-              where you are already looking. */}
-          <AddHumanAgent
-            seats={seats}
-            trigger={
-              <button
-                type="button"
-                className="flex h-[26rem] w-72 shrink-0 snap-start flex-col items-center justify-center gap-2 rounded-[28px] border border-dashed text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
-              >
-                <HugeiconsIcon icon={AddIcon} strokeWidth={2} className="size-6" />
-                <span className="text-sm font-medium">Add a human agent</span>
-                {locked ? (
-                  <span className="text-xs">
-                    Every seat on your plan is taken
-                  </span>
-                ) : null}
-              </button>
-            }
-          />
-        </Rail>
+              {/* The add tile lives at the end of the rail, so adding somebody is
+                  where you are already looking. */}
+              <AddHumanAgent
+                seats={seats}
+                trigger={
+                  <button
+                    type="button"
+                    className="flex h-[26rem] w-72 shrink-0 snap-start flex-col items-center justify-center gap-2 rounded-[28px] border border-dashed text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
+                  >
+                    <HugeiconsIcon icon={AddIcon} strokeWidth={2} className="size-6" />
+                    <span className="text-sm font-medium">Add a human agent</span>
+                    {locked ? (
+                      <span className="text-xs">
+                        Every seat on your plan is taken
+                      </span>
+                    ) : null}
+                  </button>
+                }
+              />
+            </Rail>
+          </TabsContent>
+
+          <TabsContent value="performance" className="pt-3">
+            <TeamPerformance />
+          </TabsContent>
+        </Tabs>
       )}
     </div>
   );

@@ -172,12 +172,47 @@ export async function insertConversation(
   return id;
 }
 
+function deskStamps(
+  conversation: Conversation,
+  patch: Partial<ConversationFields>
+): Partial<ConversationFields> {
+  const now = Date.now();
+  const stamps: Partial<ConversationFields> = {};
+  const reassigned =
+    "assignedMemberId" in patch && patch.assignedMemberId !== conversation.assignedMemberId;
+  if (reassigned) stamps.firstTeamReplyAt = undefined;
+  if (patch.status && patch.status !== conversation.status) {
+    if (patch.status === "escalated") {
+      stamps.escalatedAt = now;
+      stamps.firstTeamReplyAt = undefined;
+    } else if (patch.status === "closed") {
+      const replied = patch.repliedMemberIds ?? conversation.repliedMemberIds;
+      stamps.closedAt = now;
+      stamps.closedByMemberId =
+        (reassigned ? patch.assignedMemberId : conversation.assignedMemberId) ??
+        replied?.at(-1);
+    }
+  }
+  const stillOnDesk = reassigned
+    ? patch.assignedMemberId !== undefined
+    : conversation.assignedMemberId !== undefined || conversation.status === "escalated";
+  if (
+    patch.lastMessageFrom === "team" &&
+    stillOnDesk &&
+    (reassigned || stamps.escalatedAt !== undefined || !conversation.firstTeamReplyAt)
+  ) {
+    stamps.firstTeamReplyAt = patch.lastMessageAt ?? now;
+  }
+  return stamps;
+}
+
 /** Every change to a conversation's status, last speaker, takeover or bot flag goes through here. */
 export async function patchConversation(
   ctx: MutationCtx,
   conversation: Conversation,
   patch: Partial<ConversationFields>
 ): Promise<Conversation> {
+  patch = { ...patch, ...deskStamps(conversation, patch) };
   await ctx.db.patch(conversation._id, patch);
   const after = { ...conversation, ...patch };
   await shiftCounts(ctx, conversation.workspaceId, conversation, after);

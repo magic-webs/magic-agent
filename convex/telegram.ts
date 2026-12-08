@@ -366,6 +366,7 @@ export const handleInbound = internalAction({
       inbound: {
         ...(payload ? { payload: JSON.stringify(payload) } : {}),
         preview: inbound.preview,
+        ...(inbound.replyId ? { replyId: inbound.replyId } : {}),
         ...(inbound.messageId ? { wamid: `tg:${inbound.chatId}:${inbound.messageId}` } : {}),
       },
       image,

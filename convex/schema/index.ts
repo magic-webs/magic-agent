@@ -13,6 +13,7 @@ import { paymentsTables } from "./payments";
 import { platformTables } from "./platform";
 import { supportTables } from "./support";
 import { genieTables } from "./genie";
+import { flowsTables } from "./flows";
 
 export * from "./validators";
 export * from "./instagram";
@@ -33,4 +34,5 @@ export default defineSchema({
   ...platformTables,
   ...supportTables,
   ...genieTables,
+  ...flowsTables,
 });

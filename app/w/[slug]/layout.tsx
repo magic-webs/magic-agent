@@ -87,6 +87,7 @@ import {
   Shield01Icon,
   BubbleChatIcon,
   Activity01Icon,
+  WorkflowSquare03Icon,
 } from "@hugeicons/core-free-icons";
 
 type NavItem = {
@@ -165,6 +166,7 @@ const NAV: Array<{
         exact: true,
       },
       { href: "/agents", label: "Agents", icon: Robot01Icon },
+      { href: "/flows", label: "Flows", icon: WorkflowSquare03Icon },
       { href: "/tools", label: "Custom tools", icon: Wrench01Icon },
       { href: "/channels", label: "Channels", icon: WhatsappIcon },
     ],

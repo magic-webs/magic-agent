@@ -496,6 +496,7 @@ export const handleInbound = internalAction({
       inbound: {
         ...(payload ? { payload: JSON.stringify(payload) } : {}),
         preview: parsed.preview,
+        ...(parsed.replyId ? { replyId: parsed.replyId } : {}),
         wamid: messageId,
         ...(message.context?.id ? { replyToWamid: message.context.id } : {}),
         ...(referral ? { referral } : {}),

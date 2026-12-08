@@ -57,7 +57,7 @@ export function useAccess(workspaceId?: Id<"workspaces">) {
   };
 }
 
-const BUILD = ["agent-config", "agents", "channels", "company", "knowledge", "products", "tools"];
+const BUILD = ["agent-config", "agents", "channels", "company", "flows", "knowledge", "products", "tools"];
 const LEADS = ["leads", "contacts", "orders", "payments"];
 
 /** The area a page under /w/<slug> belongs to, or null for pages every login keeps. */

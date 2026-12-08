@@ -1,5 +1,6 @@
 import { defineTable } from "convex/server";
 import { v } from "convex/values";
+import { flowIndexEntry } from "./flows";
 import {
   areaLevel,
   chatScope,
@@ -74,6 +75,7 @@ export const workspacesTables = {
     holdEscalatedMinutes: v.optional(v.number()),
     facts: v.array(kvPair),
     welcomeMenu: v.optional(welcomeMenuShape),
+    flowIndex: v.optional(v.array(flowIndexEntry)),
     status: v.union(v.literal("active"), v.literal("archived")),
     stage: v.optional(storedWorkspaceStage),
     stageLabel: v.optional(v.string()),

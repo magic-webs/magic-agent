@@ -185,6 +185,7 @@ export const handleInbound = internalAction({
       inbound: {
         ...(inbound.payload ? { payload: JSON.stringify(inbound.payload) } : {}),
         preview: inbound.preview,
+        ...(inbound.replyId ? { replyId: inbound.replyId } : {}),
         ...(inbound.messageId ? { wamid: inbound.messageId } : {}),
       },
     });

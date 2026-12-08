@@ -29,6 +29,7 @@ export const LOGGED_TABLES: Partial<Record<TableNames, TableConfig>> = {
   workspaces: { entity: "Workspace", name: field("name") },
   agents: { entity: "Agent", name: field("botName", "name") },
   tools: { entity: "Tool", name: field("displayName", "name") },
+  flows: { entity: "Flow", name: field("name") },
   knowledgeSources: { entity: "Knowledge", name: field("title", "filename") },
   channels: { entity: "Channel", name: field("name") },
   products: { entity: "Product", name: field("name") },
@@ -120,6 +121,7 @@ const IGNORED = new Set([
   "currentStart",
   "currentEnd",
   "chargeAt",
+  "flowIndex",
 ]);
 
 const RENAMED: Record<string, string> = {

@@ -174,6 +174,7 @@ export const TABLE_AREAS: Partial<Record<TableNames, WorkspaceArea[]>> = {
   workspaces: ["build"],
   agents: ["build"],
   tools: ["build"],
+  flows: ["build"],
   knowledgeSources: ["build"],
   knowledgeGaps: ["build", "inbox"],
   channels: ["build"],

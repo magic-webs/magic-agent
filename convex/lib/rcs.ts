@@ -206,6 +206,7 @@ export type RcsInbound = {
   text: string;
   preview: string;
   payload?: Outbound;
+  replyId?: string;
 };
 
 const MEDIA_LABEL: Record<Exclude<MediaKind, "sticker">, { noun: string; icon: string; title: string }> = {
@@ -318,7 +319,8 @@ export function parseRcsInbound(raw: unknown): RcsInbound | null {
     str(postback?.payload) ??
     str(postback?.postbackData) ??
     str(message.body);
-  if (said) return { ...base, text: said, preview: said };
+  const replyId = str(postback?.payload) ?? str(postback?.postbackData) ?? str(postback?.id);
+  if (said) return { ...base, text: said, preview: said, ...(replyId ? { replyId } : {}) };
 
   const location = (message.location ?? message.userLocation) as Json | undefined;
   const latitude = Number(location?.latitude);

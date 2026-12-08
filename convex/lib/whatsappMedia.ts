@@ -45,10 +45,10 @@ export type InboundMessage = {
     ctwa_clid?: string;
   };
   text?: { body?: string };
-  button?: { text?: string };
+  button?: { text?: string; payload?: string };
   interactive?: {
-    button_reply?: { title?: string };
-    list_reply?: { title?: string };
+    button_reply?: { id?: string; title?: string };
+    list_reply?: { id?: string; title?: string };
     nfm_reply?: { response_json?: string };
   };
   image?: MediaObject;
@@ -87,6 +87,8 @@ export type ParsedInbound =
       text: string;
       preview: string;
       payload?: Outbound;
+      /** The id of the button or list row the customer tapped. */
+      replyId?: string;
       media?: {
         kind: MediaKind;
         id: string;
@@ -187,7 +189,10 @@ export function parseInbound(message: InboundMessage): ParsedInbound {
     }
     case "button": {
       const text = message.button?.text ?? "";
-      return text ? { kind: "message", text, preview: text } : { kind: "unsupported" };
+      const replyId = message.button?.payload;
+      return text
+        ? { kind: "message", text, preview: text, ...(replyId ? { replyId } : {}) }
+        : { kind: "unsupported" };
     }
     case "interactive": {
       const interactive = message.interactive;
@@ -196,7 +201,10 @@ export function parseInbound(message: InboundMessage): ParsedInbound {
         interactive?.list_reply?.title ??
         interactive?.nfm_reply?.response_json ??
         "";
-      return text ? { kind: "message", text, preview: text } : { kind: "unsupported" };
+      const replyId = interactive?.button_reply?.id ?? interactive?.list_reply?.id;
+      return text
+        ? { kind: "message", text, preview: text, ...(replyId ? { replyId } : {}) }
+        : { kind: "unsupported" };
     }
     case "reaction": {
       const target = message.reaction?.message_id;

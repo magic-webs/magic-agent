@@ -260,6 +260,7 @@ export type TelegramInbound = {
   text: string;
   preview: string;
   payload?: Outbound;
+  replyId?: string;
   media?: {
     kind: MediaKind;
     fileId: string;
@@ -304,6 +305,7 @@ export function parseUpdate(update: TelegramUpdate): TelegramInbound | null {
       contactName: nameOf(callback.from),
       text,
       preview: text,
+      ...(callback.data ? { replyId: callback.data } : {}),
     };
   }
 

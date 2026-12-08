@@ -621,6 +621,7 @@ export const handleInbound = internalAction({
       return { handled: true, reason: "unsupported_type" };
     }
 
+    const replyId = (event.message?.quick_reply?.payload ?? event.postback?.payload);
     await senderAction(config, from, "typing_on");
     const result: TurnOutcome = await ctx.runAction(internal.engine.respond, {
       agentId: channel.agentId,
@@ -629,6 +630,7 @@ export const handleInbound = internalAction({
       externalId: from,
       contactName: await senderName(config, from),
       text,
+      ...(replyId ? { inbound: { preview: text, replyId } } : {}),
     });
 
     return await deliverReply(ctx, channel, config, from, result);

@@ -65,6 +65,8 @@ import { fileUrl, newFileKey, r2 } from "./lib/files";
 import { recordMedia } from "./lib/storage";
 import { summarise, type HeaderSpec, type Outbound } from "./lib/whatsappSend";
 import { sendOnChannel } from "./lib/channelSend";
+import { routeFlow, startFlowById, type FlowEnv, type FlowOutcome } from "./flowRun";
+import { RESUME_DELAY_MS } from "./lib/flows";
 import { citedFirst, mergePassages } from "./lib/knowledgeCarry";
 import { adReferral, channelType } from "./schema";
 import { claimReply } from "./marketingSync";
@@ -136,6 +138,7 @@ type TurnContext = {
    * the agent that already asked and kept for a colleague it was handed to.
    */
   askedBy: Id<"agents"> | null;
+  pendingFlow: Id<"flows"> | null;
 };
 
 function record(
@@ -1201,6 +1204,39 @@ async function executeHttpTool(
   }
 }
 
+function buildFlowTools(turn: TurnContext): ToolSet {
+  const flows = (turn.workspace.flowIndex ?? []).filter((entry) => entry.aiCanStart);
+  if (flows.length === 0) return {};
+  const listed = flows
+    .map((entry) => `"${entry.name}"${entry.intent ? ` — ${entry.intent}` : ""}`)
+    .join("; ");
+  return {
+    start_flow: tool({
+      description:
+        "Start one of the business's guided button flows. Use it when what the customer wants is exactly what a flow is for: the flow sends its own messages and buttons, so after calling it stop and write nothing. " +
+        `Flows: ${listed}.`,
+      inputSchema: z.object({
+        flow: z.string().describe("The flow's name, exactly as listed"),
+      }),
+      execute: async ({ flow }) => {
+        const wanted = flow.trim().toLowerCase();
+        const entry = flows.find((item) => item.name.trim().toLowerCase() === wanted);
+        if (!entry) {
+          const failure = {
+            ok: false,
+            error: `There is no flow called "${flow}".`,
+            available: flows.map((item) => item.name),
+          };
+          record(turn.trace, "start_flow", { flow }, failure, false);
+          return failure;
+        }
+        turn.pendingFlow = entry.flowId;
+        return { ok: true, message: "Started. Stop now and write nothing further." };
+      },
+    }),
+  };
+}
+
 function buildCustomTools(
   ctx: ActionCtx,
   turn: TurnContext,
@@ -2129,6 +2165,7 @@ const inboundArgs = {
       preview: v.string(),
       wamid: v.optional(v.string()),
       replyToWamid: v.optional(v.string()),
+      replyId: v.optional(v.string()),
       referral: v.optional(adReferral),
     })
   ),
@@ -2149,6 +2186,7 @@ type TurnArgs = {
     preview: string;
     wamid?: string;
     replyToWamid?: string;
+    replyId?: string;
     referral?: Infer<typeof adReferral>;
   };
   image?: { data: ArrayBuffer; mediaType: string };
@@ -2222,6 +2260,60 @@ async function hasNoClearIntent(
     console.warn("[engine] intent check failed", error);
     return false;
   }
+}
+
+function storedInbound(inbound: TurnArgs["inbound"]) {
+  if (!inbound) return undefined;
+  return {
+    preview: inbound.preview,
+    ...(inbound.payload ? { payload: inbound.payload } : {}),
+    ...(inbound.wamid ? { wamid: inbound.wamid } : {}),
+    ...(inbound.replyToWamid ? { replyToWamid: inbound.replyToWamid } : {}),
+    ...(inbound.referral ? { referral: inbound.referral } : {}),
+  };
+}
+
+function flowEnvFor(ctx: ActionCtx, turn: TurnContext): FlowEnv {
+  return {
+    ctx,
+    workspace: turn.workspace,
+    agentId: turn.agent._id,
+    conversationId: turn.conversationId,
+    contactId: turn.contactId,
+    channelType: turn.channelType,
+    contact: turn.contact,
+    trace: turn.trace,
+    deliver: async (message) => {
+      turn.askedThisTurn = false;
+      await makeDeliver(ctx, turn)(message);
+      turn.askedThisTurn = false;
+    },
+  };
+}
+
+async function finishFlowTurn(
+  ctx: ActionCtx,
+  turn: TurnContext,
+  startedAt: number
+): Promise<TurnResult> {
+  await ctx.runMutation(internal.conversations.finishTurn, {
+    workspaceId: turn.workspace._id,
+    conversationId: turn.conversationId,
+    agentId: turn.agent._id,
+    replyText: "",
+    latencyMs: Date.now() - startedAt,
+    toolCalls: turn.trace,
+  });
+  return {
+    ok: true,
+    text: "",
+    answeredWithControl: true,
+    conversationId: turn.conversationId,
+    toolCalls: turn.trace.map((entry) => entry.toolName),
+    agentId: turn.agent._id,
+    agentBotName: turn.agent.botName,
+    handoffPath: [turn.agent.botName],
+  };
 }
 
 async function welcomeMenuTurn(
@@ -2374,7 +2466,7 @@ async function runTurn(ctx: ActionCtx, args: TurnArgs): Promise<TurnResult> {
       contactName: args.contactName,
       contactPhone: args.contactPhone,
       text: message,
-      inbound: args.inbound,
+      inbound: storedInbound(args.inbound),
       historyLimit: entryAgent.historyLimit,
       messageLimit:
         workspace.maxMessagesPerConversation ?? DEFAULT_MESSAGES_PER_SESSION,
@@ -2447,9 +2539,48 @@ async function runTurn(ctx: ActionCtx, args: TurnArgs): Promise<TurnResult> {
       pendingTransfer: null,
       askedThisTurn: false,
       askedBy: null,
+      pendingFlow: null,
     };
 
+    const spokenChannel = args.channelType === "voice" || args.channelType === "phone";
+    let flowOutcome: FlowOutcome = { kind: "none" };
+    if (!spokenChannel && !args.image && !session.repliesToMarketing) {
+      flowOutcome = await routeFlow(flowEnvFor(ctx, turn), {
+        message,
+        replyId: args.inbound?.replyId,
+        referral: args.inbound?.referral,
+        fresh: startedAt - session.lastActivityAt >= FRESH_AFTER_MS,
+      });
+      if (flowOutcome.kind === "answered") {
+        return await finishFlowTurn(ctx, turn, startedAt);
+      }
+      if (flowOutcome.kind === "ai" && flowOutcome.agentId && flowOutcome.agentId !== agent._id) {
+        const target = await ctx.runQuery(internal.agents.getInternal, {
+          agentId: flowOutcome.agentId,
+        });
+        if (
+          target &&
+          target.agent.status === "active" &&
+          target.agent.workspaceId === workspace._id
+        ) {
+          await ctx.runMutation(internal.conversations.recordHandoff, {
+            workspaceId: workspace._id,
+            conversationId: turn.conversationId,
+            fromAgentId: agent._id,
+            toAgentId: target.agent._id,
+            fromBotName: flowOutcome.handoff.fromBotName,
+            toBotName: target.agent.botName,
+            reason: flowOutcome.handoff.reason,
+            summary: flowOutcome.handoff.summary,
+          });
+          agent = target.agent;
+          turn.agent = agent;
+        }
+      }
+    }
+
     if (
+      flowOutcome.kind === "none" &&
       entryAgent.kind === "router" &&
       !args.image &&
       !args.inbound?.payload &&
@@ -2493,7 +2624,8 @@ ${message}`
 
     let replyText = "";
     let generationError: string | undefined;
-    let handoff: HandoffShape | undefined;
+    let handoff: HandoffShape | undefined =
+      flowOutcome.kind === "ai" ? flowOutcome.handoff : undefined;
     let hops = 0;
 
     // Each pass is one agent answering. A pass that ends in a transfer hands
@@ -2591,6 +2723,7 @@ ${message}`
         ...(spoken ? {} : buildAppTools(ctx, turn, apps)),
         ...buildPaymentTools(ctx, turn, paymentTools),
         ...buildCustomTools(ctx, turn, customTools),
+        ...(spoken ? {} : buildFlowTools(turn)),
       };
 
       const system = compileSystemPrompt({
@@ -2621,6 +2754,7 @@ ${message}`
             // Once the handover is requested there is nothing left for this
             // agent to say, so do not pay for another step.
             hasToolCall("transfer_to_agent"),
+            hasToolCall("start_flow"),
           ],
           temperature: agent.temperature,
         });
@@ -2672,6 +2806,13 @@ ${message}`
           error instanceof Error ? error.message : String(error)
         );
         generationError = "The assistant could not reply. Please try again.";
+      }
+
+      if (turn.pendingFlow && !generationError) {
+        turn.pendingTransfer = null;
+        await draft.clear();
+        replyText = stepText;
+        break;
       }
 
       const requested = turn.pendingTransfer;
@@ -2726,6 +2867,33 @@ ${message}`
     //
     // Only for the agent that sent the control. A colleague it was handed to
     // has its own thing to say, and has not asked anything yet.
+    if (turn.pendingFlow && !generationError) {
+      const started = await startFlowById(flowEnvFor(ctx, turn), turn.pendingFlow);
+      if (started.kind === "answered") {
+        await ctx.runMutation(internal.conversations.finishTurn, {
+          workspaceId: workspace._id,
+          conversationId: turn.conversationId,
+          agentId: agent._id,
+          replyText: "",
+          latencyMs: Date.now() - startedAt,
+          toolCalls: turn.trace,
+          knowledgeSourceIds: turn.knowledgeSourceIds,
+          knowledgeChunkIds: turn.knowledgeChunkIds,
+          chargeAi: !!args.channelId,
+        });
+        return {
+          ok: true,
+          text: "",
+          answeredWithControl: true,
+          conversationId: turn.conversationId,
+          toolCalls: turn.trace.map((t) => t.toolName),
+          agentId: agent._id,
+          agentBotName: agent.botName,
+          handoffPath,
+        };
+      }
+    }
+
     const askedItself =
       turn.askedThisTurn && turn.askedBy === agent._id && !generationError;
     if (askedItself) replyText = "";
@@ -2750,6 +2918,15 @@ ${message}`
       knowledgeChunkIds: turn.knowledgeChunkIds,
       chargeAi: !!args.channelId && !generationError && (!!replyText || askedItself),
     });
+
+    if (flowOutcome.kind === "ai" && flowOutcome.resume && !generationError && (replyText || askedItself)) {
+      await ctx.scheduler.runAfter(RESUME_DELAY_MS, internal.flowRun.offerResume, {
+        conversationId: turn.conversationId,
+        flowId: flowOutcome.resume.flowId,
+        nodeId: flowOutcome.resume.nodeId,
+        agentId: agent._id,
+      });
+    }
 
     return {
       ok: !generationError,

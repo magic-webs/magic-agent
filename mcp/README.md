@@ -28,8 +28,8 @@ account it was issued to — an administrator's from the platform console, a
 company's from their workspace settings. Only the hash is stored; rotating
 replaces it, revoking removes it.
 
-A company's connector token gets every tool except the platform-administration
-group. See `groupsFor()` in `src/tools/index.mjs`.
+A company's connector token gets every tool except the groups marked `admin`:
+platform administration, and flows. See `groupsFor()` in `src/tools/index.mjs`.
 
 ## Configuration
 

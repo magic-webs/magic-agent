@@ -26,6 +26,7 @@ import { register as notifications } from "./notifications.mjs";
 import { register as marketing } from "./marketing.mjs";
 import { register as instagram } from "./instagram.mjs";
 import { register as admin } from "./admin.mjs";
+import { register as flows } from "./flows.mjs";
 
 const GROUPS = [
   { title: "Context", register: context },
@@ -44,6 +45,7 @@ const GROUPS = [
   { title: "Marketing", register: marketing },
   { title: "Social (Instagram and Facebook)", register: instagram },
   { title: "Platform administration", register: admin, admin: true },
+  { title: "Flows (platform team)", register: flows, admin: true },
 ];
 
 function groupsFor(scope) {

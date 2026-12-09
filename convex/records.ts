@@ -834,6 +834,69 @@ export const updateRecord = mutation({
   },
 });
 
+const MAX_BULK = 100;
+
+export const moveRecords = mutation({
+  args: {
+    bookId: v.id("recordBooks"),
+    recordIds: v.array(v.id("records")),
+    stage: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const book = await requireRecordBook(ctx, args.bookId);
+    if (args.recordIds.length > MAX_BULK) {
+      throw new ConvexError(`Select at most ${MAX_BULK} at a time.`);
+    }
+    if (!book.stages.includes(args.stage)) {
+      throw new ConvexError(`${args.stage} is not a stage of ${book.pluralName}.`);
+    }
+
+    const now = Date.now();
+    let moved = 0;
+    for (const recordId of args.recordIds) {
+      const record = await ctx.db.get("records", recordId);
+      if (!record || record.bookId !== book._id || record.stage === args.stage) continue;
+      await ctx.db.patch(recordId, { stage: args.stage, updatedAt: now });
+      await ctx.scheduler.runAfter(0, internal.records.announce, {
+        recordId,
+        event: "stage_changed",
+        previousStage: record.stage,
+        byAgent: false,
+      });
+      moved += 1;
+    }
+    return { moved };
+  },
+});
+
+export const removeRecords = mutation({
+  args: {
+    bookId: v.id("recordBooks"),
+    recordIds: v.array(v.id("records")),
+  },
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    const book = await requireRecordBook(ctx, args.bookId);
+    if (args.recordIds.length > MAX_BULK) {
+      throw new ConvexError(`Select at most ${MAX_BULK} at a time.`);
+    }
+
+    let deleted = 0;
+    for (const recordId of args.recordIds) {
+      const record = await ctx.db.get("records", recordId);
+      if (!record || record.bookId !== book._id) continue;
+      await ctx.db.delete(recordId);
+      deleted += 1;
+    }
+    if (deleted > 0 && book.recordCount !== undefined) {
+      await ctx.db.patch(book._id, {
+        recordCount: Math.max(0, book.recordCount - deleted),
+      });
+    }
+    return { deleted };
+  },
+});
+
 // ---------------------------------------------------------------------------
 // Where a book's events go
 // ---------------------------------------------------------------------------

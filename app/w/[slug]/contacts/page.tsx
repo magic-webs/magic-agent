@@ -1,10 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useMutation } from "convex/react";
 import { useCachedQuery } from "@/lib/use-cached-query";
-import { usePaginatedQuery } from "convex-helpers/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { useWorkspace } from "@/components/workspace-provider";
@@ -29,8 +28,26 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
 } from "@/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Checkbox } from "@/components/ui/checkbox";
+import { useAccess } from "@/components/use-access";
 import {
   Empty,
   EmptyContent,
@@ -45,14 +62,19 @@ import { SelectField } from "@/components/select-field";
 import { useHourBucket } from "@/components/use-now";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
+  ArrowLeft01Icon,
+  ArrowRight01Icon,
   BubbleChatIcon,
   Cancel01Icon,
+  Delete02Icon,
   FloppyDiskIcon,
+  MoreHorizontalIcon,
   PencilEdit02Icon,
   RoboticIcon,
   Search01Icon,
   SignpostIcon,
   UserMultipleIcon,
+  ViewIcon,
 } from "@hugeicons/core-free-icons";
 import { formatDistanceToNow } from "date-fns";
 import { friendlyError } from "@/lib/errors";
@@ -205,15 +227,193 @@ type Draft = {
   remark: string;
 };
 
-function ContactDialog({
+type DialogProps = {
+  contact: ContactRow;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+};
+
+function ViewContactDialog({
   contact,
-  trigger,
+  books,
+  base,
+  open,
+  onOpenChange,
+}: DialogProps & { books: Array<{ _id: string; pluralName: string }>; base: string }) {
+  const details: Array<[string, React.ReactNode]> = [
+    ["Channel", contact.channelType === "web" ? "Website widget" : CHANNEL_LABEL[contact.channelType]],
+    ["Phone", contact.phone],
+    ["Email", contact.email],
+    ["Company", contact.company],
+    ["Handled by", contact.handledBy],
+    ["Lead stage", contact.leadStage ? <StageBadge stage={contact.leadStage} /> : null],
+    ...contact.records.map((row): [string, React.ReactNode] => [
+      books.find((book) => book._id === row.bookId)?.pluralName ?? "Record",
+      `${row.reference}${row.stage ? ` · ${row.stage}` : ""}${row.count > 1 ? ` (×${row.count})` : ""}`,
+    ]),
+    ["Messages", contact.messageCount || null],
+    ["Last seen", formatDistanceToNow(contact.lastSeenAt, { addSuffix: true })],
+  ];
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>{displayName(contact)}</DialogTitle>
+          <DialogDescription>{contact.externalId}</DialogDescription>
+        </DialogHeader>
+
+        {contact.conversationId ? (
+          <Button
+            variant="outline"
+            className="self-start"
+            nativeButton={false}
+            render={<Link href={`${base}/conversations?c=${contact.conversationId}`} />}
+          >
+            <HugeiconsIcon icon={BubbleChatIcon} strokeWidth={2} /> Open conversation
+          </Button>
+        ) : null}
+
+        <dl className="grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-x-3 gap-y-1.5 text-sm">
+          {details.map(([label, value], index) =>
+            value ? (
+              <div key={index} className="contents">
+                <dt className="text-muted-foreground">{label}</dt>
+                <dd className="min-w-0 break-words">{value}</dd>
+              </div>
+            ) : null
+          )}
+        </dl>
+
+        {contact.remark || contact.leadNote ? (
+          <div className="flex flex-col gap-1">
+            <Label className="text-xs text-muted-foreground">Remark</Label>
+            <p className="text-sm whitespace-pre-wrap">{contact.remark || contact.leadNote}</p>
+          </div>
+        ) : null}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function DeleteContactsDialog({
+  workspaceId,
+  ids,
+  open,
+  onOpenChange,
+  onDeleted,
+}: {
+  workspaceId: Id<"workspaces">;
+  ids: Id<"contacts">[];
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onDeleted: () => void;
+}) {
+  const removeContacts = useMutation(api.contacts.remove);
+  const [busy, setBusy] = useState(false);
+  const one = ids.length === 1;
+
+  return (
+    <AlertDialog open={open} onOpenChange={onOpenChange}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>
+            {one ? "Delete this contact?" : `Delete ${ids.length} contacts?`}
+          </AlertDialogTitle>
+          <AlertDialogDescription>
+            Their conversations and messages are deleted with them, and they
+            leave every marketing list. Records and orders they filed stay.
+            This cannot be undone.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Keep</AlertDialogCancel>
+          <AlertDialogAction
+            variant="destructive"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              let deleted = 0;
+              try {
+                for (let at = 0; at < ids.length; at += DELETE_BATCH) {
+                  const result = await removeContacts({
+                    workspaceId,
+                    contactIds: ids.slice(at, at + DELETE_BATCH),
+                  });
+                  deleted += result.deleted;
+                }
+                onOpenChange(false);
+                toast.add({
+                  title: deleted === 1 ? "Contact deleted." : `${deleted} contacts deleted.`,
+                  type: "success",
+                });
+              } catch (error) {
+                toast.add({
+                  title: friendlyError(error, "Could not delete."),
+                  type: "error",
+                });
+              } finally {
+                if (deleted > 0) onDeleted();
+                setBusy(false);
+              }
+            }}
+          >
+            {busy ? <Spinner /> : null} Delete
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
+function ContactMenu({
+  contact,
+  canDelete,
+  onView,
+  onEdit,
+  onDelete,
 }: {
   contact: ContactRow;
-  trigger: React.ReactElement;
+  canDelete: boolean;
+  onView: () => void;
+  onEdit: () => void;
+  onDelete: () => void;
 }) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={
+          <Button
+            size="icon-lg"
+            variant="ghost"
+            aria-label={`Actions for ${displayName(contact)}`}
+          >
+            <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={2} />
+          </Button>
+        }
+      />
+      <DropdownMenuContent align="end" className="w-40">
+        <DropdownMenuItem onClick={onView}>
+          <HugeiconsIcon icon={ViewIcon} strokeWidth={2} /> View
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={onEdit}>
+          <HugeiconsIcon icon={PencilEdit02Icon} strokeWidth={2} /> Edit
+        </DropdownMenuItem>
+        {canDelete ? (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem variant="destructive" onClick={onDelete}>
+              <HugeiconsIcon icon={Delete02Icon} strokeWidth={2} /> Delete
+            </DropdownMenuItem>
+          </>
+        ) : null}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function ContactDialog({ contact, open, onOpenChange: setOpen }: DialogProps) {
   const updateContact = useMutation(api.contacts.update);
-  const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState<Draft>({
     name: contact.name ?? "",
@@ -245,7 +445,6 @@ function ContactDialog({
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger render={trigger} />
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{displayName(contact)}</DialogTitle>
@@ -354,7 +553,10 @@ const WINDOWS = [
 ];
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const PAGE_SIZE = 50;
+const PAGE_SIZE = 25;
+const DELETE_BATCH = 20;
+
+type Active = { kind: "view" | "edit"; contact: ContactRow; opened: number };
 
 // The lead stage filter's fixed entries. The stages themselves are appended at
 // render, since a workspace renames and adds to them.
@@ -387,40 +589,99 @@ export default function ContactsPage() {
     return () => clearTimeout(timer);
   }, [searchDraft]);
 
-  const contacts = usePaginatedQuery(
-    api.contacts.page,
-    {
-      workspaceId: workspace._id,
-      search: search || undefined,
-      channel: KINDS.includes(channel) ? (channel as ChannelKind) : undefined,
-      status:
-        status === "open" || status === "escalated" || status === "closed" || status === "none"
-          ? status
-          : undefined,
-      stage: stage !== "all" ? stage : undefined,
-      seenSince: seen !== "all" ? now - Number(seen) * DAY_MS : undefined,
-    },
-    { initialNumItems: PAGE_SIZE }
-  );
+  const seenSince = seen !== "all" ? now - Number(seen) * DAY_MS : undefined;
+  const [cursors, setCursors] = useState<(string | null)[]>([null]);
+  const [pageIndex, setPageIndex] = useState(0);
+  const [selected, setSelected] = useState<Set<Id<"contacts">>>(new Set());
 
-  const rows = contacts.results as ContactRow[];
-  const more = contacts.status === "CanLoadMore" || contacts.status === "LoadingMore";
-  const loadMore = () => contacts.loadMore(PAGE_SIZE);
+  const filterKey = [search, channel, status, stage, seenSince].join("\n");
+  const [filterFor, setFilterFor] = useState(filterKey);
+  if (filterFor !== filterKey) {
+    setFilterFor(filterKey);
+    setCursors([null]);
+    setPageIndex(0);
+    setSelected(new Set());
+  }
 
-  const sentinel = useRef<HTMLDivElement>(null);
-  const { status: pageStatus, loadMore: loadPage } = contacts;
-  useEffect(() => {
-    const node = sentinel.current;
-    if (!node || pageStatus !== "CanLoadMore") return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) loadPage(PAGE_SIZE);
-      },
-      { rootMargin: "200px" }
-    );
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [pageStatus, loadPage]);
+  const result = useCachedQuery(api.contacts.page, {
+    workspaceId: workspace._id,
+    search: search || undefined,
+    channel: KINDS.includes(channel) ? (channel as ChannelKind) : undefined,
+    status:
+      status === "open" || status === "escalated" || status === "closed" || status === "none"
+        ? status
+        : undefined,
+    stage: stage !== "all" ? stage : undefined,
+    seenSince,
+    paginationOpts: { numItems: PAGE_SIZE, cursor: cursors[pageIndex] },
+  });
+
+  const rows = (result?.page ?? []) as ContactRow[];
+  const more = result !== undefined && !result.isDone;
+  if (result && rows.length === 0 && !more && pageIndex > 0) setPageIndex(pageIndex - 1);
+  const goNext = () => {
+    if (!result || result.isDone) return;
+    setCursors((prev) => [...prev.slice(0, pageIndex + 1), result.continueCursor]);
+    setPageIndex((index) => index + 1);
+  };
+
+  const access = useAccess().access;
+  const setLeadStageMany = useMutation(api.contacts.setLeadStageMany);
+  const [active, setActive] = useState<Active | null>(null);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [deleting, setDeleting] = useState<Id<"contacts">[]>([]);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const liveContact = active
+    ? (rows.find((row) => row._id === active.contact._id) ?? active.contact)
+    : null;
+
+  const openDialog = (kind: Active["kind"], contact: ContactRow) => {
+    setActive({ kind, contact, opened: Date.now() });
+    setDialogOpen(true);
+  };
+  const askDelete = (ids: Id<"contacts">[]) => {
+    setDeleting(ids);
+    setDeleteOpen(true);
+  };
+
+  const pageIds = rows.map((row) => row._id);
+  const allOnPage = pageIds.length > 0 && pageIds.every((id) => selected.has(id));
+  const someOnPage = pageIds.some((id) => selected.has(id));
+  const toggle = (id: Id<"contacts">) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  const toggleAll = () =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      for (const id of pageIds) {
+        if (allOnPage) next.delete(id);
+        else next.add(id);
+      }
+      return next;
+    });
+
+  const moveSelected = async (value: string) => {
+    if (!value) return;
+    const stageId = value === NO_STAGE.value ? undefined : (value as Id<"leadStages">);
+    try {
+      const { moved } = await setLeadStageMany({
+        workspaceId: workspace._id,
+        contactIds: [...selected],
+        stageId,
+      });
+      setSelected(new Set());
+      toast.add({
+        title: `${moved} lead${moved === 1 ? "" : "s"} updated.`,
+        type: "success",
+      });
+    } catch (error) {
+      toast.add({ title: friendlyError(error, "Failed."), type: "error" });
+    }
+  };
 
   const filtered =
     Boolean(searchDraft.trim()) ||
@@ -516,16 +777,48 @@ export default function ContactsPage() {
         {/* Which of the two shapes this takes is the cue that a filter is on,
             once the row itself has scrolled out of sight. */}
         <span className="ml-auto text-sm tabular-nums text-muted-foreground">
-          {more
-            ? `${rows.length} loaded so far`
-            : filtered
-              ? `${rows.length} match${rows.length === 1 ? "" : "es"}`
-              : `${rows.length} contact${rows.length === 1 ? "" : "s"}`}
+          Page {pageIndex + 1}
         </span>
       </div>
 
-      {contacts.status === "LoadingFirstPage" ? (
-        <TableSkeleton rows={8} columns={7 + columns.length} />
+      {selected.size > 0 ? (
+        <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-sm">
+          <span className="font-medium">{selected.size} selected</span>
+          <SelectField
+            size="sm"
+            className="w-48"
+            aria-label="Set the lead stage of the selected contacts"
+            value=""
+            placeholder="Set lead stage…"
+            options={[
+              ...(stages ?? []).map((row) => ({ value: row._id, label: row.name })),
+              { value: NO_STAGE.value, label: "Clear stage" },
+            ]}
+            onValueChange={(value) => void moveSelected(value)}
+          />
+          {access.canDeleteChats ? (
+            <Button
+              size="sm"
+              variant="outline"
+              className="text-destructive"
+              onClick={() => askDelete([...selected])}
+            >
+              <HugeiconsIcon icon={Delete02Icon} strokeWidth={2} /> Delete
+            </Button>
+          ) : null}
+          <Button
+            size="sm"
+            variant="ghost"
+            className="ml-auto"
+            onClick={() => setSelected(new Set())}
+          >
+            Clear
+          </Button>
+        </div>
+      ) : null}
+
+      {result === undefined ? (
+        <TableSkeleton rows={8} columns={8 + columns.length} />
       ) : rows.length === 0 && more ? (
         <Empty className="border border-dashed">
           <EmptyHeader>
@@ -536,12 +829,8 @@ export default function ContactsPage() {
             <EmptyDescription>Only part of your contacts has been checked so far.</EmptyDescription>
           </EmptyHeader>
           <EmptyContent>
-            <Button
-              variant="outline"
-              disabled={contacts.status === "LoadingMore"}
-              onClick={loadMore}
-            >
-              {contacts.status === "LoadingMore" ? <Spinner /> : null} Keep looking
+            <Button variant="outline" onClick={goNext}>
+              Keep looking
             </Button>
           </EmptyContent>
         </Empty>
@@ -573,6 +862,14 @@ export default function ContactsPage() {
           <Table>
             <TableHeader>
               <TableRow>
+                <TableHead className="w-0">
+                  <Checkbox
+                    aria-label="Select every contact on this page"
+                    checked={allOnPage}
+                    indeterminate={someOnPage && !allOnPage}
+                    onCheckedChange={toggleAll}
+                  />
+                </TableHead>
                 <TableHead className="min-w-44">Name</TableHead>
                 <TableHead className="min-w-40">Phone / Email</TableHead>
                 <TableHead className="hidden lg:table-cell min-w-28">Handled by</TableHead>
@@ -591,7 +888,17 @@ export default function ContactsPage() {
             </TableHeader>
             <TableBody>
               {rows.map((contact) => (
-                <TableRow key={contact._id}>
+                <TableRow
+                  key={contact._id}
+                  data-state={selected.has(contact._id) ? "selected" : undefined}
+                >
+                  <TableCell>
+                    <Checkbox
+                      aria-label={`Select ${displayName(contact)}`}
+                      checked={selected.has(contact._id)}
+                      onCheckedChange={() => toggle(contact._id)}
+                    />
+                  </TableCell>
                   <TableCell className="max-w-56 min-w-0">
                     <div className="flex min-w-0 items-center gap-2">
                       <span
@@ -726,17 +1033,12 @@ export default function ContactsPage() {
                           <HugeiconsIcon icon={BubbleChatIcon} strokeWidth={2} />
                         </Button>
                       )}
-                      <ContactDialog
+                      <ContactMenu
                         contact={contact}
-                        trigger={
-                          <Button
-                            size="icon-lg"
-                            variant="ghost"
-                            aria-label={`Edit ${displayName(contact)}`}
-                          >
-                            <HugeiconsIcon icon={PencilEdit02Icon} strokeWidth={2} />
-                          </Button>
-                        }
+                        canDelete={access.canDeleteChats}
+                        onView={() => openDialog("view", contact)}
+                        onEdit={() => openDialog("edit", contact)}
+                        onDelete={() => askDelete([contact._id])}
                       />
                     </div>
                   </TableCell>
@@ -744,13 +1046,54 @@ export default function ContactsPage() {
               ))}
             </TableBody>
           </Table>
-          {more ? (
-            <div ref={sentinel} className="flex justify-center border-t p-3">
-              <Spinner />
-            </div>
-          ) : null}
         </div>
       )}
+
+      {result && (pageIndex > 0 || more) ? (
+        <div className="flex items-center justify-end gap-1">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={pageIndex === 0}
+            onClick={() => setPageIndex((index) => index - 1)}
+          >
+            <HugeiconsIcon icon={ArrowLeft01Icon} strokeWidth={2} /> Previous
+          </Button>
+          <Button size="sm" variant="outline" disabled={!more} onClick={goNext}>
+            Next <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} />
+          </Button>
+        </div>
+      ) : null}
+
+      {active && liveContact && active.kind === "view" ? (
+        <ViewContactDialog
+          key={active.opened}
+          contact={liveContact}
+          books={columns}
+          base={base}
+          open={dialogOpen}
+          onOpenChange={setDialogOpen}
+        />
+      ) : null}
+      {active && liveContact && active.kind === "edit" ? (
+        <ContactDialog
+          key={active.opened}
+          contact={liveContact}
+          open={dialogOpen}
+          onOpenChange={setDialogOpen}
+        />
+      ) : null}
+      <DeleteContactsDialog
+        workspaceId={workspace._id}
+        ids={deleting}
+        open={deleteOpen}
+        onOpenChange={setDeleteOpen}
+        onDeleted={() =>
+          setSelected(
+            (prev) => new Set([...prev].filter((id) => !deleting.includes(id)))
+          )
+        }
+      />
     </div>
   );
 }

@@ -9,7 +9,9 @@ import { normaliseBirthday } from "./lib/marketing";
 import { normaliseEmail } from "./lib/notifications";
 import { MAX_FIELDS, checkPhone } from "./lib/contactClean";
 import { categoryOf, isBuiltIn, knownCategories } from "./lib/audience";
-import { refreshContactSearch } from "./lib/inbox";
+import { deleteConversation, refreshContactSearch } from "./lib/inbox";
+import { deleteMessage } from "./lib/delivery";
+import { deleteContact } from "./audience";
 import schema from "./schema";
 import { channelType, kvPair } from "./schema/validators";
 
@@ -459,6 +461,101 @@ export const update = mutation({
     await ctx.db.patch(contactId, patch);
     await refreshContactSearch(ctx, contactId);
     return { success: true };
+  },
+});
+
+const MAX_LEAD_BULK = 100;
+const MAX_DELETE = 20;
+
+export const setLeadStageMany = mutation({
+  args: {
+    workspaceId: v.id("workspaces"),
+    contactIds: v.array(v.id("contacts")),
+    stageId: v.optional(v.id("leadStages")),
+  },
+  handler: async (ctx, args) => {
+    await requireWorkspace(ctx, args.workspaceId);
+    if (args.contactIds.length > MAX_LEAD_BULK) {
+      throw new ConvexError(`Select at most ${MAX_LEAD_BULK} at a time.`);
+    }
+    if (args.stageId) {
+      const stage = await ctx.db.get("leadStages", args.stageId);
+      if (!stage || stage.workspaceId !== args.workspaceId) {
+        throw new ConvexError("That lead stage no longer exists.");
+      }
+    }
+    let moved = 0;
+    for (const contactId of args.contactIds) {
+      const contact = await ctx.db.get("contacts", contactId);
+      if (!contact || contact.workspaceId !== args.workspaceId) continue;
+      const latest = await latestConversation(ctx, contactId);
+      if (!latest) continue;
+      await ctx.db.patch(latest._id, {
+        leadStageId: args.stageId,
+        leadStagePinned: Boolean(args.stageId),
+      });
+      moved += 1;
+    }
+    return { moved };
+  },
+});
+
+export const remove = mutation({
+  args: {
+    workspaceId: v.id("workspaces"),
+    contactIds: v.array(v.id("contacts")),
+  },
+  handler: async (ctx, args) => {
+    requirePermission(await requireWorkspace(ctx, args.workspaceId), "canDeleteChats");
+    if (args.contactIds.length > MAX_DELETE) {
+      throw new ConvexError(`Delete at most ${MAX_DELETE} at a time.`);
+    }
+    const sends = await ctx.db
+      .query("marketingEvents")
+      .withIndex("by_workspace_and_date", (q) => q.eq("workspaceId", args.workspaceId))
+      .take(1000);
+    const keepers = {
+      paid: new Set<Id<"contacts">>(),
+      forms: new Set<Id<"contacts">>(),
+      events: [],
+      rollouts: sends.flatMap((send) => (send.rollout ? [send._id] : [])),
+    };
+
+    let deleted = 0;
+    for (const contactId of args.contactIds) {
+      const contact = await ctx.db.get("contacts", contactId);
+      if (!contact || contact.workspaceId !== args.workspaceId) continue;
+
+      const conversations = await ctx.db
+        .query("conversations")
+        .withIndex("by_contact_agent", (q) => q.eq("contactId", contactId))
+        .take(20);
+      for (const conversation of conversations) {
+        const messages = await ctx.db
+          .query("messages")
+          .withIndex("by_conversation", (q) => q.eq("conversationId", conversation._id))
+          .take(1000);
+        for (const message of messages) await deleteMessage(ctx, message);
+        await deleteConversation(ctx, conversation);
+      }
+
+      const lists = await ctx.db
+        .query("audienceMembers")
+        .withIndex("by_contactId", (q) => q.eq("contactId", contactId))
+        .take(50);
+      for (const list of lists) {
+        const audience = await ctx.db.get("audiences", list.audienceId);
+        if (audience) {
+          await ctx.db.patch("audiences", audience._id, {
+            memberCount: Math.max(0, audience.memberCount - 1),
+          });
+        }
+      }
+
+      await deleteContact(ctx, contactId, keepers);
+      deleted += 1;
+    }
+    return { deleted };
   },
 });
 

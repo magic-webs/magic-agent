@@ -20,6 +20,14 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Textarea } from "@/components/ui/textarea";
 import { Separator } from "@/components/ui/separator";
 import { Spinner } from "@/components/ui/spinner";
@@ -76,13 +84,17 @@ import { TableSkeleton } from "@/components/skeletons";
 import { PaymentLinkDialog } from "@/components/payments/payment-link-dialog";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
+  ArrowLeft01Icon,
   ArrowLeft02Icon,
+  ArrowRight01Icon,
   BubbleChatIcon,
   Cancel01Icon,
   Delete02Icon,
   Download04Icon,
   FolderOpenIcon,
   Megaphone01Icon,
+  MoreHorizontalIcon,
+  PencilEdit02Icon,
   PlusSignIcon,
   Radio02Icon,
   RefreshIcon,
@@ -163,32 +175,26 @@ function RowStage({ row, stages }: { row: RecordRow; stages: string[] }) {
 // One filed record
 // ---------------------------------------------------------------------------
 
-function RecordDetail({
+type DialogProps = {
+  book: Book;
+  row: RecordRow;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+};
+
+function ViewRecordDialog({
   book,
   row,
   base,
-}: {
-  book: Book;
-  row: RecordRow;
-  base: string;
-}) {
+  open,
+  onOpenChange,
+}: DialogProps & { base: string }) {
   const updateRecord = useMutation(api.records.updateRecord);
   const [stage, setStage] = useState(row.stage ?? "");
   const details = detailsOf(row);
 
   return (
-    <Dialog>
-      <DialogTrigger
-        render={
-          <Button
-            size="icon-lg"
-            variant="ghost"
-            aria-label={`View ${row.reference}`}
-          >
-            <HugeiconsIcon icon={ViewIcon} strokeWidth={2} />
-          </Button>
-        }
-      />
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-xl">
         <DialogHeader>
           <DialogTitle className="font-mono">
@@ -312,6 +318,292 @@ function RecordDetail({
   );
 }
 
+function RecordFields({
+  book,
+  values,
+  onChange,
+}: {
+  book: Book;
+  values: Record<string, string>;
+  onChange: (key: string, value: string) => void;
+}) {
+  return book.fields.map((field) => (
+    <div key={field.key} className="flex flex-col gap-1.5">
+      <Label htmlFor={`f-${field.key}`}>
+        {field.label}
+        {field.required ? <span className="text-destructive"> *</span> : null}
+      </Label>
+      {field.type === "select" && field.options?.length ? (
+        <SelectField
+          id={`f-${field.key}`}
+          value={values[field.key] ?? ""}
+          onValueChange={(next) => onChange(field.key, next)}
+          options={field.options.map((option) => ({
+            value: option,
+            label: option,
+          }))}
+          placeholder="Choose…"
+        />
+      ) : (
+        <Input
+          id={`f-${field.key}`}
+          type={field.type === "date" ? "date" : "text"}
+          value={values[field.key] ?? ""}
+          placeholder={field.example}
+          onChange={(event) => onChange(field.key, event.target.value)}
+        />
+      )}
+    </div>
+  ));
+}
+
+const clean = (value: string) => value.trim() || undefined;
+
+function EditRecordDialog({ book, row, open, onOpenChange }: DialogProps) {
+  const updateRecord = useMutation(api.records.updateRecord);
+  const [person, setPerson] = useState({
+    name: row.person?.name ?? "",
+    phone: row.person?.phone ?? "",
+    email: row.person?.email ?? "",
+    company: row.person?.company ?? "",
+  });
+  const [values, setValues] = useState<Record<string, string>>(() =>
+    detailsOf(row)
+  );
+  const [notes, setNotes] = useState(row.notes ?? "");
+  const [stage, setStage] = useState(row.stage ?? "");
+  const [saving, setSaving] = useState(false);
+
+  const extras = row.values.filter(
+    (pair) => !book.fields.some((field) => field.key === pair.key)
+  );
+  const missing = book.fields.some(
+    (field) => field.required && !values[field.key]?.trim()
+  );
+  const setValue = (key: string, value: string) =>
+    setValues((prev) => ({ ...prev, [key]: value }));
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      await updateRecord({
+        recordId: row._id,
+        person: {
+          name: clean(person.name),
+          phone: clean(person.phone),
+          email: clean(person.email),
+          company: clean(person.company),
+        },
+        values: Object.entries(values)
+          .map(([key, value]) => ({ key, value: value.trim() }))
+          .filter((pair) => pair.value),
+        notes,
+        stage: stage && stage !== row.stage ? stage : undefined,
+      });
+      onOpenChange(false);
+      toast.add({ title: "Saved.", type: "success" });
+    } catch (error) {
+      toast.add({
+        title: friendlyError(error, "Could not save."),
+        type: "error",
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle className="font-mono">Edit {row.reference}</DialogTitle>
+          <DialogDescription>{provenance(row)}</DialogDescription>
+        </DialogHeader>
+
+        <div className="flex max-h-[60vh] flex-col gap-3 overflow-y-auto">
+          <div className="grid gap-2 sm:grid-cols-2">
+            {(["name", "phone", "email", "company"] as const).map((key) => (
+              <Input
+                key={key}
+                aria-label={key}
+                placeholder={key[0].toUpperCase() + key.slice(1)}
+                value={person[key]}
+                onChange={(event) =>
+                  setPerson((prev) => ({ ...prev, [key]: event.target.value }))
+                }
+              />
+            ))}
+          </div>
+
+          <Separator />
+
+          <RecordFields book={book} values={values} onChange={setValue} />
+
+          {extras.map((pair) => (
+            <div key={pair.key} className="flex flex-col gap-1.5">
+              <Label htmlFor={`x-${pair.key}`}>
+                {pair.key}
+                <Badge variant="outline" className="ml-1.5 text-[10px]">
+                  extra
+                </Badge>
+              </Label>
+              <Input
+                id={`x-${pair.key}`}
+                value={values[pair.key] ?? ""}
+                onChange={(event) => setValue(pair.key, event.target.value)}
+              />
+            </div>
+          ))}
+
+          {book.stages.length > 0 ? (
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="edit-stage">Stage</Label>
+              <SelectField
+                id="edit-stage"
+                value={stage}
+                onValueChange={setStage}
+                options={book.stages.map((name) => ({ value: name, label: name }))}
+              />
+            </div>
+          ) : null}
+
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="edit-notes">Notes</Label>
+            <Textarea
+              id="edit-notes"
+              rows={2}
+              value={notes}
+              onChange={(event) => setNotes(event.target.value)}
+            />
+          </div>
+        </div>
+
+        <DialogFooter>
+          <Button variant="ghost" onClick={() => onOpenChange(false)}>
+            Cancel
+          </Button>
+          <Button disabled={saving || missing} onClick={() => void save()}>
+            Save
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function DeleteRecordsDialog({
+  book,
+  ids,
+  open,
+  onOpenChange,
+  onDeleted,
+}: {
+  book: Book;
+  ids: Id<"records">[];
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onDeleted: () => void;
+}) {
+  const removeRecords = useMutation(api.records.removeRecords);
+  const [busy, setBusy] = useState(false);
+  const one = ids.length === 1;
+
+  return (
+    <AlertDialog open={open} onOpenChange={onOpenChange}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>
+            {one
+              ? `Delete this ${book.name.toLowerCase()}?`
+              : `Delete ${ids.length} ${book.pluralName.toLowerCase()}?`}
+          </AlertDialogTitle>
+          <AlertDialogDescription>
+            {one ? "It is" : "They are"} removed from this list, and agents can
+            no longer look {one ? "it" : "them"} up. This cannot be undone.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Keep</AlertDialogCancel>
+          <AlertDialogAction
+            variant="destructive"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                const { deleted } = await removeRecords({
+                  bookId: book._id,
+                  recordIds: ids,
+                });
+                onOpenChange(false);
+                onDeleted();
+                toast.add({
+                  title: deleted === 1 ? "Deleted." : `${deleted} deleted.`,
+                  type: "success",
+                });
+              } catch (error) {
+                toast.add({
+                  title: friendlyError(error, "Could not delete."),
+                  type: "error",
+                });
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            Delete
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
+function RecordMenu({
+  row,
+  canDelete,
+  onView,
+  onEdit,
+  onDelete,
+}: {
+  row: RecordRow;
+  canDelete: boolean;
+  onView: () => void;
+  onEdit: () => void;
+  onDelete: () => void;
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={
+          <Button
+            size="icon-lg"
+            variant="ghost"
+            aria-label={`Actions for ${row.reference}`}
+          >
+            <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={2} />
+          </Button>
+        }
+      />
+      <DropdownMenuContent align="end" className="w-40">
+        <DropdownMenuItem onClick={onView}>
+          <HugeiconsIcon icon={ViewIcon} strokeWidth={2} /> View
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={onEdit}>
+          <HugeiconsIcon icon={PencilEdit02Icon} strokeWidth={2} /> Edit
+        </DropdownMenuItem>
+        {canDelete ? (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem variant="destructive" onClick={onDelete}>
+              <HugeiconsIcon icon={Delete02Icon} strokeWidth={2} /> Delete
+            </DropdownMenuItem>
+          </>
+        ) : null}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Adding one by hand
 // ---------------------------------------------------------------------------
@@ -407,43 +699,13 @@ function AddRecordDialog({ book }: { book: Book }) {
 
           <Separator />
 
-          {book.fields.map((field) => (
-            <div key={field.key} className="flex flex-col gap-1.5">
-              <Label htmlFor={`f-${field.key}`}>
-                {field.label}
-                {field.required ? (
-                  <span className="text-destructive"> *</span>
-                ) : null}
-              </Label>
-              {field.type === "select" && field.options?.length ? (
-                <SelectField
-                  id={`f-${field.key}`}
-                  value={values[field.key] ?? ""}
-                  onValueChange={(next) =>
-                    setValues((prev) => ({ ...prev, [field.key]: next }))
-                  }
-                  options={field.options.map((option) => ({
-                    value: option,
-                    label: option,
-                  }))}
-                  placeholder="Choose…"
-                />
-              ) : (
-                <Input
-                  id={`f-${field.key}`}
-                  type={field.type === "date" ? "date" : "text"}
-                  value={values[field.key] ?? ""}
-                  placeholder={field.example}
-                  onChange={(event) =>
-                    setValues((prev) => ({
-                      ...prev,
-                      [field.key]: event.target.value,
-                    }))
-                  }
-                />
-              )}
-            </div>
-          ))}
+          <RecordFields
+            book={book}
+            values={values}
+            onChange={(key, value) =>
+              setValues((prev) => ({ ...prev, [key]: value }))
+            }
+          />
 
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="record-notes">Notes</Label>
@@ -1046,6 +1308,385 @@ function StageListEditor({
   );
 }
 
+const PAGE_SIZE = 25;
+
+type Active = { kind: "view" | "edit"; row: RecordRow; opened: number };
+
+function FiledRecords({
+  book,
+  base,
+  isAdmin,
+}: {
+  book: Book;
+  base: string;
+  isAdmin: boolean;
+}) {
+  const moveRecords = useMutation(api.records.moveRecords);
+  const paymentsConnected = useCachedQuery(api.payments.isConnected, {
+    workspaceId: book.workspaceId,
+  });
+
+  const [stageFilter, setStageFilter] = useState("");
+  const [search, setSearch] = useState("");
+  const debouncedSearch = useDebounced(search.trim());
+  const [cursors, setCursors] = useState<(string | null)[]>([null]);
+  const [pageIndex, setPageIndex] = useState(0);
+  const [selected, setSelected] = useState<Set<Id<"records">>>(new Set());
+
+  const filterKey = `${stageFilter}\n${debouncedSearch}`;
+  const [filterFor, setFilterFor] = useState(filterKey);
+  if (filterFor !== filterKey) {
+    setFilterFor(filterKey);
+    setCursors([null]);
+    setPageIndex(0);
+    setSelected(new Set());
+  }
+
+  const result = useCachedQuery(api.records.listRecordsPage, {
+    bookId: book._id,
+    stage: stageFilter || undefined,
+    search: debouncedSearch || undefined,
+    paginationOpts: { numItems: PAGE_SIZE, cursor: cursors[pageIndex] },
+  });
+  const rows = result?.page;
+  if (rows && rows.length === 0 && pageIndex > 0) setPageIndex(pageIndex - 1);
+
+  const filtered = Boolean(stageFilter || debouncedSearch);
+  const totalPages =
+    !filtered && book.recordCount !== undefined
+      ? Math.max(1, Math.ceil(book.recordCount / PAGE_SIZE))
+      : null;
+  const hasNext =
+    result !== undefined &&
+    !result.isDone &&
+    (totalPages === null || pageIndex + 1 < totalPages);
+
+  const [active, setActive] = useState<Active | null>(null);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [deleting, setDeleting] = useState<Id<"records">[]>([]);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const liveRow = active
+    ? (rows?.find((row) => row._id === active.row._id) ?? active.row)
+    : null;
+
+  const openDialog = (kind: Active["kind"], row: RecordRow) => {
+    setActive({ kind, row, opened: Date.now() });
+    setDialogOpen(true);
+  };
+  const askDelete = (ids: Id<"records">[]) => {
+    setDeleting(ids);
+    setDeleteOpen(true);
+  };
+
+  const pageIds = rows?.map((row) => row._id) ?? [];
+  const allOnPage = pageIds.length > 0 && pageIds.every((id) => selected.has(id));
+  const someOnPage = pageIds.some((id) => selected.has(id));
+  const toggle = (id: Id<"records">) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  const toggleAll = () =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      for (const id of pageIds) {
+        if (allOnPage) next.delete(id);
+        else next.add(id);
+      }
+      return next;
+    });
+
+  const moveSelected = async (stage: string) => {
+    if (!stage) return;
+    try {
+      const { moved } = await moveRecords({
+        bookId: book._id,
+        recordIds: [...selected],
+        stage,
+      });
+      setSelected(new Set());
+      toast.add({
+        title: moved === 1 ? `Moved to ${stage}.` : `${moved} moved to ${stage}.`,
+        type: "success",
+      });
+    } catch (error) {
+      toast.add({ title: friendlyError(error, "Failed."), type: "error" });
+    }
+  };
+
+  return (
+    <>
+      <div className="flex flex-wrap gap-2">
+        <Input
+          className="max-w-xs"
+          value={search}
+          placeholder="Search by name, phone, reference…"
+          onChange={(event) => setSearch(event.target.value)}
+        />
+        {book.stages.length > 0 ? (
+          <SelectField
+            className="w-48"
+            aria-label="Stage"
+            value={stageFilter}
+            onValueChange={(next) => setStageFilter(next === "__all" ? "" : next)}
+            options={[
+              { value: "__all", label: "Every stage" },
+              ...book.stages.map((name) => ({ value: name, label: name })),
+            ]}
+            placeholder="Every stage"
+          />
+        ) : null}
+        <div className="ml-auto">
+          <ExportRecordsButton book={book} stage={stageFilter || undefined} />
+        </div>
+      </div>
+
+      {selected.size > 0 ? (
+        <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-sm">
+          <span className="font-medium">{selected.size} selected</span>
+          {book.stages.length > 0 ? (
+            <SelectField
+              size="sm"
+              className="w-44"
+              aria-label="Move selected to stage"
+              value=""
+              placeholder="Move to stage…"
+              options={book.stages.map((name) => ({ value: name, label: name }))}
+              onValueChange={(stage) => void moveSelected(stage)}
+            />
+          ) : null}
+          {isAdmin ? (
+            <Button
+              size="sm"
+              variant="outline"
+              className="text-destructive"
+              onClick={() => askDelete([...selected])}
+            >
+              <HugeiconsIcon icon={Delete02Icon} strokeWidth={2} /> Delete
+            </Button>
+          ) : null}
+          <Button
+            size="sm"
+            variant="ghost"
+            className="ml-auto"
+            onClick={() => setSelected(new Set())}
+          >
+            Clear
+          </Button>
+        </div>
+      ) : null}
+
+      {rows === undefined ? (
+        <TableSkeleton rows={5} />
+      ) : rows.length === 0 ? (
+        <Empty className="border border-dashed">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <HugeiconsIcon icon={FolderOpenIcon} strokeWidth={2} />
+            </EmptyMedia>
+            <EmptyTitle>
+              {filtered
+                ? "Nothing matched"
+                : `No ${book.pluralName.toLowerCase()} yet`}
+            </EmptyTitle>
+            <EmptyDescription>
+              {filtered
+                ? "Try a different search, or clear the stage filter."
+                : `They will appear here as your agents file them, and you can add one by hand from the button above.`}
+            </EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      ) : (
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead className="w-0">
+                <Checkbox
+                  aria-label="Select every row on this page"
+                  checked={allOnPage}
+                  indeterminate={someOnPage && !allOnPage}
+                  onCheckedChange={toggleAll}
+                />
+              </TableHead>
+              <TableHead className="w-0">#</TableHead>
+              <TableHead>Reference</TableHead>
+              <TableHead>About</TableHead>
+              {book.fields.slice(0, 2).map((field) => (
+                <TableHead
+                  key={field.key}
+                  className="hidden max-w-48 truncate lg:table-cell"
+                  title={field.label}
+                >
+                  {field.label}
+                </TableHead>
+              ))}
+              {book.stages.length > 0 ? <TableHead>Stage</TableHead> : null}
+              <TableHead className="hidden sm:table-cell">Filed</TableHead>
+              <TableHead className="w-0" />
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {rows.map((row) => {
+              const details = detailsOf(row);
+              return (
+                <TableRow
+                  key={row._id}
+                  data-state={selected.has(row._id) ? "selected" : undefined}
+                >
+                  <TableCell>
+                    <Checkbox
+                      aria-label={`Select ${row.reference}`}
+                      checked={selected.has(row._id)}
+                      onCheckedChange={() => toggle(row._id)}
+                    />
+                  </TableCell>
+                  <TableCell className="font-mono text-xs text-muted-foreground">
+                    {row.serialNumber ?? "—"}
+                  </TableCell>
+                  <TableCell className="font-mono text-xs">
+                    {row.reference}
+                  </TableCell>
+                  <TableCell>{personLine(row)}</TableCell>
+                  {book.fields.slice(0, 2).map((field) => (
+                    <TableCell
+                      key={field.key}
+                      className="hidden max-w-48 truncate lg:table-cell"
+                    >
+                      {details[field.key] ?? "—"}
+                    </TableCell>
+                  ))}
+                  {book.stages.length > 0 ? (
+                    <TableCell>
+                      <RowStage row={row} stages={book.stages} />
+                    </TableCell>
+                  ) : null}
+                  <TableCell className="hidden whitespace-nowrap text-muted-foreground sm:table-cell">
+                    {new Date(row.createdAt).toLocaleDateString()}
+                  </TableCell>
+                  <TableCell>
+                    <div className="flex items-center justify-end gap-1">
+                      {row.threadId ? (
+                        <Button
+                          size="icon-lg"
+                          variant="ghost"
+                          aria-label={`Open the conversation for ${row.reference}`}
+                          title="Open conversation"
+                          nativeButton={false}
+                          render={
+                            <Link href={`${base}/conversations?c=${row.threadId}`} />
+                          }
+                        >
+                          <HugeiconsIcon icon={BubbleChatIcon} strokeWidth={2} />
+                        </Button>
+                      ) : null}
+                      {paymentsConnected ? (
+                        <PaymentLinkDialog
+                          defaults={{
+                            amount: details.total ?? "",
+                            description: `${book.name} ${row.reference}`,
+                            recordReference: row.reference,
+                            name: row.person?.name,
+                            phone: row.person?.phone,
+                            email: row.person?.email,
+                          }}
+                          trigger={
+                            <Button
+                              size="icon-lg"
+                              variant="ghost"
+                              aria-label={`Send a payment link for ${row.reference}`}
+                              title="Send payment link"
+                            >
+                              <HugeiconsIcon icon={RupeeIcon} strokeWidth={2} />
+                            </Button>
+                          }
+                        />
+                      ) : null}
+                      <RecordMenu
+                        row={row}
+                        canDelete={isAdmin}
+                        onView={() => openDialog("view", row)}
+                        onEdit={() => openDialog("edit", row)}
+                        onDelete={() => askDelete([row._id])}
+                      />
+                    </div>
+                  </TableCell>
+                </TableRow>
+              );
+            })}
+          </TableBody>
+        </Table>
+      )}
+
+      {rows && (pageIndex > 0 || hasNext) ? (
+        <div className="flex items-center justify-between gap-2 text-sm text-muted-foreground">
+          <span>
+            Page {pageIndex + 1}
+            {totalPages ? ` of ${totalPages}` : ""}
+          </span>
+          <div className="flex gap-1">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={pageIndex === 0}
+              onClick={() => setPageIndex((index) => index - 1)}
+            >
+              <HugeiconsIcon icon={ArrowLeft01Icon} strokeWidth={2} /> Previous
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!hasNext}
+              onClick={() => {
+                if (!result) return;
+                setCursors((prev) => [
+                  ...prev.slice(0, pageIndex + 1),
+                  result.continueCursor,
+                ]);
+                setPageIndex((index) => index + 1);
+              }}
+            >
+              Next <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} />
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
+      {active && liveRow && active.kind === "view" ? (
+        <ViewRecordDialog
+          key={active.opened}
+          book={book}
+          row={liveRow}
+          base={base}
+          open={dialogOpen}
+          onOpenChange={setDialogOpen}
+        />
+      ) : null}
+      {active && liveRow && active.kind === "edit" ? (
+        <EditRecordDialog
+          key={active.opened}
+          book={book}
+          row={liveRow}
+          open={dialogOpen}
+          onOpenChange={setDialogOpen}
+        />
+      ) : null}
+      <DeleteRecordsDialog
+        book={book}
+        ids={deleting}
+        open={deleteOpen}
+        onOpenChange={setDeleteOpen}
+        onDeleted={() =>
+          setSelected(
+            (prev) => new Set([...prev].filter((id) => !deleting.includes(id)))
+          )
+        }
+      />
+    </>
+  );
+}
+
 // ---------------------------------------------------------------------------
 // The page
 // ---------------------------------------------------------------------------
@@ -1066,20 +1707,7 @@ export default function RecordBookPage({
   const removeBook = useMutation(api.records.removeBook);
   const { isAdmin } = useSession();
 
-  const [stageFilter, setStageFilter] = useState("");
-  const [search, setSearch] = useState("");
-  const debouncedSearch = useDebounced(search.trim());
-  const rows = useCachedQuery(api.records.listRecords, {
-    bookId: bookId as Id<"recordBooks">,
-    stage: stageFilter || undefined,
-    search: debouncedSearch || undefined,
-  });
-
   const book = data?.book;
-  const paymentsConnected = useCachedQuery(
-    api.payments.isConnected,
-    book ? { workspaceId: book.workspaceId } : "skip"
-  );
 
   const [draft, setDraft] = useState<BookDraft | null>(null);
   const [draftFor, setDraftFor] = useState<string | null>(null);
@@ -1259,149 +1887,7 @@ export default function RecordBookPage({
 
         {/* ------------------------------------------------------------- */}
         <TabsContent value="filed" className="flex flex-col gap-4">
-          <div className="flex flex-wrap gap-2">
-            <Input
-              className="max-w-xs"
-              value={search}
-              placeholder="Search by name, phone, reference…"
-              onChange={(event) => setSearch(event.target.value)}
-            />
-            {book.stages.length > 0 ? (
-              <SelectField
-                className="w-48"
-                aria-label="Stage"
-                value={stageFilter}
-                onValueChange={(next) =>
-                  setStageFilter(next === "__all" ? "" : next)
-                }
-                options={[
-                  { value: "__all", label: "Every stage" },
-                  ...book.stages.map((name) => ({ value: name, label: name })),
-                ]}
-                placeholder="Every stage"
-              />
-            ) : null}
-            <div className="ml-auto">
-              <ExportRecordsButton book={book} stage={stageFilter || undefined} />
-            </div>
-          </div>
-
-          {rows === undefined ? (
-            <TableSkeleton rows={5} />
-          ) : rows.length === 0 ? (
-            <Empty className="border border-dashed">
-              <EmptyHeader>
-                <EmptyMedia variant="icon">
-                  <HugeiconsIcon icon={FolderOpenIcon} strokeWidth={2} />
-                </EmptyMedia>
-                <EmptyTitle>
-                  {search || stageFilter
-                    ? "Nothing matched"
-                    : `No ${book.pluralName.toLowerCase()} yet`}
-                </EmptyTitle>
-                <EmptyDescription>
-                  {search || stageFilter
-                    ? "Try a different search, or clear the stage filter."
-                    : `They will appear here as your agents file them, and you can add one by hand from the button above.`}
-                </EmptyDescription>
-              </EmptyHeader>
-            </Empty>
-          ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="w-0">#</TableHead>
-                  <TableHead>Reference</TableHead>
-                  <TableHead>About</TableHead>
-                  {book.fields.slice(0, 2).map((field) => (
-                    <TableHead
-                      key={field.key}
-                      className="hidden max-w-48 truncate lg:table-cell"
-                      title={field.label}
-                    >
-                      {field.label}
-                    </TableHead>
-                  ))}
-                  {book.stages.length > 0 ? <TableHead>Stage</TableHead> : null}
-                  <TableHead className="hidden sm:table-cell">Filed</TableHead>
-                  <TableHead className="w-0" />
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {rows.map((row) => {
-                  const details = detailsOf(row);
-                  return (
-                    <TableRow key={row._id}>
-                      <TableCell className="font-mono text-xs text-muted-foreground">
-                        {row.serialNumber ?? "—"}
-                      </TableCell>
-                      <TableCell className="font-mono text-xs">
-                        {row.reference}
-                      </TableCell>
-                      <TableCell>{personLine(row)}</TableCell>
-                      {book.fields.slice(0, 2).map((field) => (
-                        <TableCell
-                          key={field.key}
-                          className="hidden max-w-48 truncate lg:table-cell"
-                        >
-                          {details[field.key] ?? "—"}
-                        </TableCell>
-                      ))}
-                      {book.stages.length > 0 ? (
-                        <TableCell>
-                          <RowStage row={row} stages={book.stages} />
-                        </TableCell>
-                      ) : null}
-                      <TableCell className="hidden whitespace-nowrap text-muted-foreground sm:table-cell">
-                        {new Date(row.createdAt).toLocaleDateString()}
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex items-center justify-end gap-1">
-                          {row.threadId ? (
-                            <Button
-                              size="icon-lg"
-                              variant="ghost"
-                              aria-label={`Open the conversation for ${row.reference}`}
-                              title="Open conversation"
-                              nativeButton={false}
-                              render={
-                                <Link href={`${base}/conversations?c=${row.threadId}`} />
-                              }
-                            >
-                              <HugeiconsIcon icon={BubbleChatIcon} strokeWidth={2} />
-                            </Button>
-                          ) : null}
-                          {paymentsConnected ? (
-                            <PaymentLinkDialog
-                              defaults={{
-                                amount: details.total ?? "",
-                                description: `${book.name} ${row.reference}`,
-                                recordReference: row.reference,
-                                name: row.person?.name,
-                                phone: row.person?.phone,
-                                email: row.person?.email,
-                              }}
-                              trigger={
-                                <Button
-                                  size="icon-lg"
-                                  variant="ghost"
-                                  aria-label={`Send a payment link for ${row.reference}`}
-                                  title="Send payment link"
-                                >
-                                  <HugeiconsIcon icon={RupeeIcon} strokeWidth={2} />
-                                </Button>
-                              }
-                            />
-                          ) : null}
-                          <RecordDetail book={book} row={row} base={base} />
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
-          )}
+          <FiledRecords book={book} base={base} isAdmin={isAdmin} />
         </TabsContent>
 
         {/* ------------------------------------------------------------- */}

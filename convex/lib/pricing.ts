@@ -16,6 +16,7 @@ export type ModelPrice = {
 };
 
 export const MODEL_PRICES: Record<ModelId, ModelPrice> = {
+  "meta/muse-ember-1.1": { input: 0, output: 0 },
   // Up to 100K prompt tokens; the gateway charges 5x past that.
   "anthropic/claude-haiku-5.5": { input: 0.1, output: 0.5 },
   "deepseek/deepseek-v4.1-flash": { input: 0.3, output: 1.2 },

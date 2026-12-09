@@ -146,7 +146,8 @@ reaches all of them. The platform runs a fixed set, listed in `MODELS` in
 
 | Use | Model | Notes |
 | --- | --- | --- |
-| Chat (default) | `anthropic/claude-haiku-5.5` | Tool-capable, reads images, 1M context, $0.10/$0.50 per million tokens, prompt-cached through the gateway |
+| Chat (default) | `meta/muse-ember-1.1` | Tool-capable, reads images, 1M context, $0/$0 per million tokens on the gateway's list, caches prompts implicitly |
+| Chat | `anthropic/claude-haiku-5.5` | Tool-capable, reads images, 1M context, $0.10/$0.50 per million tokens, prompt-cached through the gateway |
 | Chat | `deepseek/deepseek-v4.1-flash` | Tool-capable, reads images, 1M context, $0.30/$1.20 per million tokens |
 | Embedding | `openai/text-embedding-3-small` | The `knowledgeChunks` vector index is pinned to 1536 dimensions — any other model stops matching and every source in every workspace needs re-embedding |
 | Classification | `typesafe-ai/jev` | Sorts and scores imported contacts, reads RSVPs from event guests' replies |

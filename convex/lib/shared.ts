@@ -228,10 +228,16 @@ export type ModelRole = "chat" | "embedding" | "classification";
  */
 export const MODELS = [
   {
+    id: "meta/muse-ember-1.1",
+    label: "Muse Ember 1.1 — tool-capable, vision, 1M context",
+    role: "chat",
+    isDefault: true,
+  },
+  {
     id: "anthropic/claude-haiku-5.5",
     label: "Claude Haiku 5.5 — tool-capable, vision, 1M context",
     role: "chat",
-    isDefault: true,
+    isDefault: false,
   },
   {
     id: "deepseek/deepseek-v4.1-flash",
@@ -264,7 +270,7 @@ export type ModelId = (typeof MODELS)[number]["id"];
  * The model a new agent and every desk is created with, and what an agent
  * saved with a model no longer in `MODELS` runs on.
  */
-export const DEFAULT_CHAT_MODEL = "anthropic/claude-haiku-5.5";
+export const DEFAULT_CHAT_MODEL = "meta/muse-ember-1.1";
 
 /**
  * Retrieval. The knowledgeChunks vector index is pinned to 1536 dimensions, so

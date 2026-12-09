@@ -125,7 +125,7 @@ export function register(server) {
           .string()
           .optional()
           .describe(
-            "Admin only; everyone else gets the default, anthropic/claude-haiku-5.5"
+            "Admin only; everyone else gets the default, meta/muse-ember-1.1"
           ),
         builtinTools: z
           .array(z.enum(BUILTIN_TOOL_KEYS))

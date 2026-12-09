@@ -14,6 +14,14 @@ export const flowNodeType = v.union(
   v.literal("end")
 );
 
+export const flowMediaType = v.union(
+  v.literal("image"),
+  v.literal("video"),
+  v.literal("audio"),
+  v.literal("document"),
+  v.literal("sticker")
+);
+
 export const flowOption = v.object({
   id: v.string(),
   title: v.string(),
@@ -50,6 +58,8 @@ export const flowNode = v.object({
   label: v.optional(v.string()),
   text: v.optional(v.string()),
   imageKey: v.optional(v.string()),
+  mediaType: v.optional(flowMediaType),
+  fileName: v.optional(v.string()),
   header: v.optional(v.string()),
   footer: v.optional(v.string()),
   options: v.optional(v.array(flowOption)),

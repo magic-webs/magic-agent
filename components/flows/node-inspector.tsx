@@ -16,13 +16,17 @@ import {
   ArrowDown01Icon,
   ArrowUp01Icon,
   Cancel01Icon,
+  Attachment01Icon,
   Delete02Icon,
-  Image01Icon,
+  File02Icon,
+  MusicNote01Icon,
   PlusSignIcon,
 } from "@hugeicons/core-free-icons";
 import { cn } from "@/lib/utils";
 import {
   FLOW_LIMITS,
+  FLOW_MEDIA,
+  mediaTypeOf,
   NODE_LABEL,
   shortId,
   type FlowCondition,
@@ -34,7 +38,7 @@ export type InspectorContext = {
   agents: Array<{ _id: Id<"agents">; name: string; kind: string; status: string }>;
   books: Array<{ _id: Id<"recordBooks">; name: string; fields: Array<{ key: string; label: string }> }>;
   flows: Array<{ _id: Id<"flows">; name: string; status: string }>;
-  imageUrl: (key: string) => string | undefined;
+  mediaUrl: (key: string) => string | undefined;
   upload: (file: File) => Promise<string>;
 };
 
@@ -121,63 +125,107 @@ function FieldPicker({
   );
 }
 
-function ImagePicker({
-  imageKey,
+type MediaValue = Pick<FlowNode, "imageKey" | "mediaType" | "fileName">;
+
+const MEDIA_ACCEPT = Object.values(FLOW_MEDIA)
+  .map((media) => media.accept)
+  .join(",");
+
+function MediaPicker({
+  value,
   context,
   onChange,
 }: {
-  imageKey?: string;
+  value: MediaValue;
   context: InspectorContext;
-  onChange: (key: string | undefined) => void;
+  onChange: (next: MediaValue) => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
-  const url = imageKey ? context.imageUrl(imageKey) : undefined;
+  const type = value.mediaType ?? "image";
+  const url = value.imageKey ? context.mediaUrl(value.imageKey) : undefined;
+  const clear = () => onChange({ imageKey: undefined, mediaType: undefined, fileName: undefined });
 
   return (
     <div className="flex flex-col gap-2">
-      {url ? (
+      {value.imageKey ? (
         <div className="relative">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={url} alt="" className="h-32 w-full rounded-md border object-cover" />
+          {url && (type === "image" || type === "sticker") ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={url}
+              alt=""
+              className={cn(
+                "h-32 w-full rounded-md border",
+                type === "sticker" ? "object-contain" : "object-cover"
+              )}
+            />
+          ) : url && type === "video" ? (
+            <video src={url} controls className="h-40 w-full rounded-md border bg-black" />
+          ) : (
+            <div className="flex flex-col gap-2 rounded-md border p-2 pr-10">
+              <div className="flex items-center gap-2 text-sm">
+                <HugeiconsIcon
+                  icon={type === "audio" ? MusicNote01Icon : File02Icon}
+                  strokeWidth={2}
+                  className="size-4 shrink-0 text-muted-foreground"
+                />
+                <span className="truncate">{value.fileName || FLOW_MEDIA[type].label}</span>
+              </div>
+              {url && type === "audio" ? <audio src={url} controls className="h-8 w-full" /> : null}
+            </div>
+          )}
           <Button
             size="icon-sm"
             variant="secondary"
-            aria-label="Remove picture"
+            aria-label="Remove attachment"
             className="absolute top-1.5 right-1.5"
-            onClick={() => onChange(undefined)}
+            onClick={clear}
           >
             <HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} />
           </Button>
         </div>
       ) : (
         <Button variant="outline" size="sm" disabled={busy} onClick={() => input.current?.click()}>
-          {busy ? <Spinner /> : <HugeiconsIcon icon={Image01Icon} strokeWidth={2} />} Add a picture
+          {busy ? <Spinner /> : <HugeiconsIcon icon={Attachment01Icon} strokeWidth={2} />} Add a
+          picture, video, audio, document or sticker
         </Button>
       )}
       <input
         ref={input}
         type="file"
-        accept="image/jpeg,image/png"
+        accept={MEDIA_ACCEPT}
         className="hidden"
         onChange={async (event) => {
           const file = event.target.files?.[0];
           event.target.value = "";
           if (!file) return;
-          if (file.size > 5 * 1024 * 1024) {
-            toast.add({ title: "WhatsApp takes pictures up to 5 MB.", type: "error" });
+          const mediaType = mediaTypeOf(file);
+          const spec = FLOW_MEDIA[mediaType];
+          if (file.size > spec.maxBytes) {
+            toast.add({
+              title: `WhatsApp takes ${spec.label.toLowerCase()}s up to ${spec.limit}.`,
+              type: "error",
+            });
             return;
           }
           setBusy(true);
           try {
-            onChange(await context.upload(file));
+            const imageKey = await context.upload(file);
+            onChange({ imageKey, mediaType, fileName: file.name.slice(0, 240) });
           } catch {
-            toast.add({ title: "The picture could not be uploaded.", type: "error" });
+            toast.add({ title: "The file could not be uploaded.", type: "error" });
           } finally {
             setBusy(false);
           }
         }}
       />
+      {value.imageKey && (type === "audio" || type === "sticker") ? (
+        <p className="text-[11px] text-muted-foreground">
+          WhatsApp sends {type === "audio" ? "audio" : "stickers"} on its own, so the message goes
+          as a separate bubble.
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -485,14 +533,14 @@ export function NodeInspector({
                 onChange={(event) => patch({ text: event.target.value })}
               />
             </Field>
-            <Field label="Picture">
-              <ImagePicker
-                imageKey={node.imageKey}
+            <Field label="Attachment (optional)">
+              <MediaPicker
+                value={{ imageKey: node.imageKey, mediaType: node.mediaType, fileName: node.fileName }}
                 context={context}
-                onChange={(imageKey) => patch({ imageKey })}
+                onChange={patch}
               />
             </Field>
-            {!node.imageKey ? (
+            {!node.imageKey || node.mediaType === "audio" || node.mediaType === "sticker" ? (
               <Field label="Header (optional)">
                 <Input
                   value={node.header ?? ""}

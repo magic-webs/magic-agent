@@ -343,7 +343,7 @@ export function register(server) {
     "duplicate_flow",
     {
       title: "Duplicate flow",
-      description: "Copy a flow as a new draft, without its pictures. Platform team only.",
+      description: "Copy a flow as a new draft, without its attachments. Platform team only.",
       inputSchema: { ...workspaceArg, flow: z.string().describe("Flow name or id") },
     },
     handler(async ({ workspace, flow }) => {
@@ -360,7 +360,7 @@ export function register(server) {
     {
       title: "Delete flow",
       description:
-        "Delete a flow and its pictures. Customers part-way through it are answered by the AI from their next message. Cannot be undone — set_flow_status 'paused' keeps it. Platform team only.",
+        "Delete a flow and its attachments. Customers part-way through it are answered by the AI from their next message. Cannot be undone — set_flow_status 'paused' keeps it. Platform team only.",
       inputSchema: { ...workspaceArg, flow: z.string().describe("Flow name or id") },
       annotations: { destructiveHint: true },
     },

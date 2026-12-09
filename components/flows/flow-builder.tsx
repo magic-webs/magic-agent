@@ -124,7 +124,7 @@ function Builder({ flowId }: { flowId: Id<"flows"> }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedEdge, setSelectedEdge] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [localImages, setLocalImages] = useState<Record<string, string>>({});
+  const [localMedia, setLocalMedia] = useState<Record<string, string>>({});
   const canvas = useRef<HTMLDivElement>(null);
 
   const [syncedAt, setSyncedAt] = useState<number | null>(null);
@@ -154,9 +154,9 @@ function Builder({ flowId }: { flowId: Id<"flows"> }) {
     return map;
   }, [issues]);
 
-  const imageUrl = useCallback(
-    (key: string) => localImages[key] ?? data?.images[key],
-    [localImages, data]
+  const mediaUrl = useCallback(
+    (key: string) => localMedia[key] ?? data?.media[key],
+    [localMedia, data]
   );
 
   const extraFor = useCallback(
@@ -187,13 +187,15 @@ function Builder({ flowId }: { flowId: Id<"flows"> }) {
           data: {
             node,
             issues: issuesByNode[node.id] ?? [],
-            image: node.imageKey ? imageUrl(node.imageKey) : undefined,
+            media: node.imageKey
+              ? { url: mediaUrl(node.imageKey), type: node.mediaType ?? "image", name: node.fileName }
+              : undefined,
             extra: extraFor(node),
           },
         };
       })
     );
-  }, [draft, selectedId, issuesByNode, imageUrl, extraFor, readOnly, setRfNodes]);
+  }, [draft, selectedId, issuesByNode, mediaUrl, extraFor, readOnly, setRfNodes]);
 
   const rfEdges = useMemo<Edge[]>(
     () =>
@@ -299,7 +301,7 @@ function Builder({ flowId }: { flowId: Id<"flows"> }) {
   const upload = useCallback(
     async (file: File) => {
       const key = await putFile(await uploadUrl({ workspaceId: workspace._id }), file);
-      setLocalImages((prev) => ({ ...prev, [key]: URL.createObjectURL(file) }));
+      setLocalMedia((prev) => ({ ...prev, [key]: URL.createObjectURL(file) }));
       return key;
     },
     [uploadUrl, workspace._id]
@@ -368,7 +370,7 @@ function Builder({ flowId }: { flowId: Id<"flows"> }) {
     agents: data.agents,
     books: data.books,
     flows: data.flows,
-    imageUrl,
+    mediaUrl,
     upload,
   };
   const settings: FlowSettings = {

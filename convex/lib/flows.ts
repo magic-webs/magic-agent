@@ -3,13 +3,14 @@ import type { Id } from "../_generated/dataModel";
 import type {
   flowCondition,
   flowEdge,
+  flowMediaType,
   flowNode,
   flowNodeType,
   flowOption,
   flowResume,
   flowTriggers,
 } from "../schema/flows";
-import type { Outbound } from "./whatsappSend";
+import type { HeaderSpec, Outbound } from "./whatsappSend";
 
 export type FlowNode = Infer<typeof flowNode>;
 export type FlowEdge = Infer<typeof flowEdge>;
@@ -18,6 +19,37 @@ export type FlowOption = Infer<typeof flowOption>;
 export type FlowCondition = Infer<typeof flowCondition>;
 export type FlowTriggers = Infer<typeof flowTriggers>;
 export type FlowResume = Infer<typeof flowResume>;
+export type FlowMediaType = Infer<typeof flowMediaType>;
+
+export const FLOW_MEDIA: Record<
+  FlowMediaType,
+  { label: string; accept: string; maxBytes: number; limit: string }
+> = {
+  image: { label: "Picture", accept: "image/jpeg,image/png", maxBytes: 5 * 1024 * 1024, limit: "5 MB" },
+  video: { label: "Video", accept: "video/mp4,video/3gpp", maxBytes: 16 * 1024 * 1024, limit: "16 MB" },
+  audio: {
+    label: "Audio",
+    accept: "audio/mpeg,audio/mp4,audio/aac,audio/amr,audio/ogg,.mp3,.m4a,.aac,.amr,.ogg",
+    maxBytes: 16 * 1024 * 1024,
+    limit: "16 MB",
+  },
+  document: {
+    label: "Document",
+    accept: ".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv",
+    maxBytes: 100 * 1024 * 1024,
+    limit: "100 MB",
+  },
+  sticker: { label: "Sticker", accept: "image/webp", maxBytes: 500 * 1024, limit: "500 KB" },
+};
+
+export function mediaTypeOf(file: { type: string; name: string }): FlowMediaType {
+  const type = file.type.toLowerCase();
+  if (type === "image/webp") return "sticker";
+  if (type.startsWith("image/")) return "image";
+  if (type.startsWith("video/")) return "video";
+  if (type.startsWith("audio/") || /\.(mp3|m4a|aac|amr|ogg|opus)$/i.test(file.name)) return "audio";
+  return "document";
+}
 
 export type FlowGraph = { nodes: FlowNode[]; edges: FlowEdge[] };
 
@@ -169,6 +201,7 @@ export function tidyGraph(graph: FlowGraph): FlowGraph {
         ? { listButton: clip(node.listButton, FLOW_LIMITS.listButton) }
         : {}),
       ...(options ? { options } : {}),
+      ...(node.fileName !== undefined ? { fileName: node.fileName.trim().slice(0, 240) } : {}),
     };
   });
   const ids = new Set(nodes.map((node) => node.id));
@@ -265,11 +298,34 @@ export function nodeOutbound(
   node: FlowNode,
   replyId: (handle: string) => string,
   fill: (text: string) => string,
-  imageUrl: (key: string) => string
+  mediaUrl: (key: string) => string
 ): Outbound[] {
   const body = fill(node.text ?? "").trim().slice(0, FLOW_LIMITS.body);
   const options = node.options ?? [];
-  const image = node.imageKey ? imageUrl(node.imageKey) : undefined;
+  const kind = node.mediaType ?? "image";
+  const link = node.imageKey ? mediaUrl(node.imageKey) : undefined;
+  const filename = kind === "document" ? node.fileName?.trim() || undefined : undefined;
+  const captioned = kind !== "audio" && kind !== "sticker";
+  const media = (caption?: string): Outbound[] =>
+    link
+      ? [
+          {
+            kind: "media",
+            media: kind,
+            source: { link },
+            ...(caption && captioned ? { caption } : {}),
+            ...(filename ? { filename } : {}),
+          },
+        ]
+      : [];
+  const mediaHeader: HeaderSpec | undefined = !link
+    ? undefined
+    : kind === "document"
+      ? { type: "document", media: { link }, ...(filename ? { filename } : {}) }
+      : kind === "image" || kind === "video"
+        ? { type: kind, media: { link } }
+        : undefined;
+  const lead = mediaHeader ? [] : media();
 
   if (node.type === "ask") {
     return body ? [{ kind: "text", body }] : [];
@@ -284,8 +340,9 @@ export function nodeOutbound(
     : undefined;
 
   if (options.length > 0 && options.length <= FLOW_LIMITS.buttons) {
-    const header = image ? { type: "image" as const, media: { link: image } } : textHeader;
+    const header = mediaHeader ?? textHeader;
     return [
+      ...lead,
       {
         kind: "buttons",
         body,
@@ -314,12 +371,13 @@ export function nodeOutbound(
       ...(textHeader ? { header: textHeader } : {}),
       ...(footer ? { footer } : {}),
     };
-    return image ? [{ kind: "media", media: "image", source: { link: image } }, list] : [list];
+    return [...media(), list];
   }
 
   if (node.linkUrl?.trim() && body) {
-    const header = image ? { type: "image" as const, media: { link: image } } : textHeader;
+    const header = mediaHeader ?? textHeader;
     return [
+      ...lead,
       {
         kind: "cta_url",
         body,
@@ -331,10 +389,9 @@ export function nodeOutbound(
     ];
   }
 
-  if (image) {
-    return [
-      { kind: "media", media: "image", source: { link: image }, ...(body ? { caption: body } : {}) },
-    ];
+  if (link) {
+    if (captioned) return media(body || undefined);
+    return body ? [...media(), { kind: "text", body }] : media();
   }
   return body ? [{ kind: "text", body }] : [];
 }

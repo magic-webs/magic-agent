@@ -124,6 +124,75 @@ describe("nodeOutbound", () => {
     const sent = nodeOutbound(node, ids, fill, (key) => `https://cdn/${key}`);
     expect(sent.map((message) => message.kind)).toEqual(["media", "list"]);
   });
+
+  test("a document with buttons rides in the header, with its file name", () => {
+    const node: FlowNode = {
+      id: "m",
+      type: "message",
+      x: 0,
+      y: 0,
+      text: "Our brochure",
+      imageKey: "flows/w/2",
+      mediaType: "document",
+      fileName: "brochure.pdf",
+      options: [{ id: "a1", title: "Book a visit" }],
+    };
+    const [message] = nodeOutbound(node, ids, fill, (key) => `https://cdn/${key}`);
+    expect(message.kind).toBe("buttons");
+    if (message.kind === "buttons") {
+      expect(message.header).toEqual({
+        type: "document",
+        media: { link: "https://cdn/flows/w/2" },
+        filename: "brochure.pdf",
+      });
+    }
+  });
+
+  test("audio goes before the buttons, since it cannot be a header", () => {
+    const node: FlowNode = {
+      id: "m",
+      type: "message",
+      x: 0,
+      y: 0,
+      text: "Listen, then pick",
+      imageKey: "flows/w/3",
+      mediaType: "audio",
+      options: [{ id: "a1", title: "Yes" }],
+    };
+    const sent = nodeOutbound(node, ids, fill, (key) => key);
+    expect(sent.map((message) => message.kind)).toEqual(["media", "buttons"]);
+  });
+
+  test("a video takes the text as its caption", () => {
+    const node: FlowNode = {
+      id: "m",
+      type: "message",
+      x: 0,
+      y: 0,
+      text: "Hi {{name}}",
+      imageKey: "flows/w/4",
+      mediaType: "video",
+    };
+    expect(nodeOutbound(node, ids, fill, (key) => key)).toEqual([
+      { kind: "media", media: "video", source: { link: "flows/w/4" }, caption: "Hi Asha" },
+    ]);
+  });
+
+  test("a sticker sends its text as a second message", () => {
+    const node: FlowNode = {
+      id: "m",
+      type: "message",
+      x: 0,
+      y: 0,
+      text: "Welcome!",
+      imageKey: "flows/w/5",
+      mediaType: "sticker",
+    };
+    expect(nodeOutbound(node, ids, fill, (key) => key)).toEqual([
+      { kind: "media", media: "sticker", source: { link: "flows/w/5" } },
+      { kind: "text", body: "Welcome!" },
+    ]);
+  });
 });
 
 describe("triggers and answers", () => {

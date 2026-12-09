@@ -4,11 +4,13 @@ import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
 import {
   AiChat02Icon,
+  File02Icon,
   Flag02Icon,
   FlowConnectionIcon,
   GitBranchIcon,
   MessageMultiple01Icon,
   MessageQuestionIcon,
+  MusicNote01Icon,
   PlayIcon,
   Tag01Icon,
   UserSwitchIcon,
@@ -18,6 +20,8 @@ import {
   describeCondition,
   handlesOf,
   NODE_LABEL,
+  FLOW_MEDIA,
+  type FlowMediaType,
   type FlowNode,
   type FlowNodeType,
 } from "@/convex/lib/flows";
@@ -30,7 +34,7 @@ export const NODE_META: Record<
   message: {
     icon: MessageMultiple01Icon,
     tile: "bg-sky-500/15 text-sky-700",
-    hint: "Text, a picture, buttons or a list",
+    hint: "Text, media, buttons or a list",
   },
   ask: {
     icon: MessageQuestionIcon,
@@ -64,11 +68,37 @@ export const NODE_META: Record<
 export type StepData = {
   node: FlowNode;
   issues: string[];
-  image?: string;
+  media?: { url?: string; type: FlowMediaType; name?: string };
   extra?: string;
 };
 
 export type StepNodeType = Node<StepData, "step">;
+
+function MediaPreview({ url, type, name }: NonNullable<StepData["media"]>) {
+  if (url && (type === "image" || type === "sticker")) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={url}
+        alt=""
+        className={cn("h-24 w-full rounded-md", type === "sticker" ? "object-contain" : "object-cover")}
+      />
+    );
+  }
+  if (url && type === "video") {
+    return <video src={url} muted preload="metadata" className="h-24 w-full rounded-md bg-black object-cover" />;
+  }
+  return (
+    <div className="flex items-center gap-2 rounded-md border bg-muted/40 px-2 py-1.5 text-xs">
+      <HugeiconsIcon
+        icon={type === "audio" ? MusicNote01Icon : File02Icon}
+        strokeWidth={2}
+        className="size-4 shrink-0 text-muted-foreground"
+      />
+      <span className="truncate">{name || FLOW_MEDIA[type].label}</span>
+    </div>
+  );
+}
 
 const handleClass =
   "!size-3 !rounded-full !border-2 !border-background !bg-muted-foreground/70 hover:!bg-primary";
@@ -96,7 +126,7 @@ function preview(node: FlowNode, extra?: string): string {
 }
 
 export function StepNode({ data, selected }: NodeProps<StepNodeType>) {
-  const { node, issues, image, extra } = data;
+  const { node, issues, media, extra } = data;
   const meta = NODE_META[node.type];
   const handles = handlesOf(node);
   const options = node.type === "message" ? node.options ?? [] : [];
@@ -134,10 +164,7 @@ export function StepNode({ data, selected }: NodeProps<StepNodeType>) {
       </div>
 
       <div className="flex flex-col gap-2 px-3 py-2">
-        {image ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={image} alt="" className="h-24 w-full rounded-md object-cover" />
-        ) : null}
+        {media ? <MediaPreview {...media} /> : null}
         <p className="line-clamp-3 text-xs whitespace-pre-line text-muted-foreground">
           {preview(node, extra)}
         </p>

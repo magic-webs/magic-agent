@@ -33,7 +33,7 @@ async function requireFlow(
   return flow;
 }
 
-function imageKeys(nodes: Doc<"flows">["nodes"]): string[] {
+function mediaKeys(nodes: Doc<"flows">["nodes"]): string[] {
   return nodes.map((node) => node.imageKey).filter((key): key is string => Boolean(key));
 }
 
@@ -127,7 +127,7 @@ export const get = query({
     ]);
     return {
       flow,
-      images: Object.fromEntries(imageKeys(flow.nodes).map((key) => [key, fileUrl(key)])),
+      media: Object.fromEntries(mediaKeys(flow.nodes).map((key) => [key, fileUrl(key)])),
       agents: agents
         .filter((agent) => agent.kind !== "follow_up" && agent.kind !== "marketing")
         .map((agent) => ({
@@ -182,7 +182,7 @@ export const save = mutation({
   handler: async (ctx, args) => {
     const flow = await requireFlow(ctx, args.flowId, "edit");
     const graph = tidyGraph({ nodes: args.nodes, edges: args.edges });
-    for (const key of imageKeys(graph.nodes)) requireOwnKey(key, "flows", flow.workspaceId);
+    for (const key of mediaKeys(graph.nodes)) requireOwnKey(key, "flows", flow.workspaceId);
     for (const node of graph.nodes) {
       if (node.agentId) {
         const agent = await ctx.db.get("agents", node.agentId);
@@ -199,8 +199,8 @@ export const save = mutation({
     }
     if (flow.status === "active") assertLive({ _id: flow._id, ...graph });
 
-    const kept = new Set(imageKeys(graph.nodes));
-    for (const key of imageKeys(flow.nodes)) {
+    const kept = new Set(mediaKeys(graph.nodes));
+    for (const key of mediaKeys(flow.nodes)) {
       if (!kept.has(key)) await deleteFile(ctx, key);
     }
 
@@ -249,7 +249,12 @@ export const duplicate = mutation({
       status: "draft",
       triggers: flow.triggers,
       resume: flow.resume,
-      nodes: flow.nodes.map((node) => ({ ...node, imageKey: undefined })),
+      nodes: flow.nodes.map((node) => ({
+        ...node,
+        imageKey: undefined,
+        mediaType: undefined,
+        fileName: undefined,
+      })),
       edges: flow.edges,
       createdAt: now,
       updatedAt: now,
@@ -266,7 +271,7 @@ export const remove = mutation({
       .withIndex("by_flow", (q) => q.eq("flowId", args.flowId))
       .take(500);
     for (const session of sessions) await ctx.db.delete(session._id);
-    for (const key of imageKeys(flow.nodes)) await deleteFile(ctx, key);
+    for (const key of mediaKeys(flow.nodes)) await deleteFile(ctx, key);
     await ctx.db.delete(args.flowId);
     await refreshIndex(ctx, flow.workspaceId);
   },

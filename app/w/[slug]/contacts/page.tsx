@@ -60,6 +60,7 @@ import { toast } from "@/components/ui/toast";
 import { TableSkeleton } from "@/components/skeletons";
 import { SelectField } from "@/components/select-field";
 import { useHourBucket } from "@/components/use-now";
+import { ContactsExportButton } from "@/components/contacts-export-button";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
   ArrowLeft01Icon,
@@ -603,16 +604,19 @@ export default function ContactsPage() {
     setSelected(new Set());
   }
 
-  const result = useCachedQuery(api.contacts.page, {
-    workspaceId: workspace._id,
+  const statusArg = (["open", "escalated", "closed", "none"] as const).find(
+    (value) => value === status
+  );
+  const filterArgs = {
     search: search || undefined,
     channel: KINDS.includes(channel) ? (channel as ChannelKind) : undefined,
-    status:
-      status === "open" || status === "escalated" || status === "closed" || status === "none"
-        ? status
-        : undefined,
+    status: statusArg,
     stage: stage !== "all" ? stage : undefined,
     seenSince,
+  };
+  const result = useCachedQuery(api.contacts.page, {
+    workspaceId: workspace._id,
+    ...filterArgs,
     paginationOpts: { numItems: PAGE_SIZE, cursor: cursors[pageIndex] },
   });
 
@@ -779,6 +783,8 @@ export default function ContactsPage() {
         <span className="ml-auto text-sm tabular-nums text-muted-foreground">
           Page {pageIndex + 1}
         </span>
+
+        <ContactsExportButton filter={filterArgs} books={columns} />
       </div>
 
       {selected.size > 0 ? (

@@ -32,6 +32,7 @@ import {
 } from "@/components/ui/card";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { AnimatedLogo } from "@/components/animated-logo";
+import { AppDownloadBanner } from "@/components/app-download-banner";
 import { GoogleLogo } from "@/components/brand-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import {
@@ -221,6 +222,8 @@ function LoginForm() {
 
   return (
     <main className="flex min-h-svh flex-col items-center justify-center gap-6 bg-muted/30 px-4 py-12">
+      <AppDownloadBanner />
+
       <Link href="/" className="flex items-center gap-2">
         <AnimatedLogo className="h-6" />
         <span className="font-heading text-base font-semibold tracking-tight">
